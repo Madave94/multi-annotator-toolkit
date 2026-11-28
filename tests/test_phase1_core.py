@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import uuid
 
@@ -32,10 +33,8 @@ from multi_annotator_toolkit import (
     set_sample_screening,
 )
 
-LVIS_JSON = Path(
-    "/home/david/Code/LVIS-Double-Annotations/processed_double_annos_v1.0/lvis_v1.0_val_doubly_annos_subset200.json"
-)
-LVIS_IMAGES = Path("/home/david/Datasets/coco_lvis/val2017")
+LVIS_JSON = Path(os.environ["MAT_LVIS_LABELS"]) if os.environ.get("MAT_LVIS_LABELS") else None
+LVIS_IMAGES = Path(os.environ["MAT_LVIS_IMAGES"]) if os.environ.get("MAT_LVIS_IMAGES") else None
 
 
 @pytest.fixture()
@@ -222,7 +221,7 @@ def test_yolo_roundtrip_empty_vs_missing(temp_dataset, tmp_path):
 
 
 @pytest.mark.skipif(
-    not (LVIS_JSON.is_file() and LVIS_IMAGES.is_dir()),
+    not (LVIS_JSON is not None and LVIS_IMAGES is not None and LVIS_JSON.is_file() and LVIS_IMAGES.is_dir()),
     reason="Local LVIS double-annotated test dataset not present",
 )
 def test_lvis_double_annotated_subset200_import(temp_dataset):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import uuid
 
@@ -25,10 +26,8 @@ from multi_annotator_toolkit.kalos_adapter import (
     run_principled_configuration,
 )
 
-LVIS_JSON = Path(
-    "/home/david/Code/LVIS-Double-Annotations/processed_double_annos_v1.0/lvis_v1.0_val_doubly_annos_subset200.json"
-)
-LVIS_IMAGES = Path("/home/david/Datasets/coco_lvis/val2017")
+LVIS_JSON = Path(os.environ["MAT_LVIS_LABELS"]) if os.environ.get("MAT_LVIS_LABELS") else None
+LVIS_IMAGES = Path(os.environ["MAT_LVIS_IMAGES"]) if os.environ.get("MAT_LVIS_IMAGES") else None
 PLUGINS_DIR = Path(__file__).resolve().parents[1] / "plugins"
 
 
@@ -103,7 +102,7 @@ def test_kalos_three_entities_bbox_and_segm(temp_dataset, tmp_path):
 
 
 @pytest.mark.skipif(
-    not (LVIS_JSON.is_file() and LVIS_IMAGES.is_dir()),
+    not (LVIS_JSON is not None and LVIS_IMAGES is not None and LVIS_JSON.is_file() and LVIS_IMAGES.is_dir()),
     reason="Local LVIS double-annotated test dataset not present",
 )
 def test_kalos_on_lvis_subset_view(temp_dataset):
