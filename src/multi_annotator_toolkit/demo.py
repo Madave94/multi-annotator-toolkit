@@ -23,6 +23,8 @@ from multi_annotator_toolkit.annotations import (
 from multi_annotator_toolkit.jobs import (
     DEFAULT_SCREENING_SCHEMA,
     create_job,
+    create_session,
+    save_sample_review,
     set_screening_schema,
 )
 from multi_annotator_toolkit.schema import (
@@ -198,16 +200,18 @@ def build_mini_dataset(
     img_root = Path(images_dir).resolve()
 
     # Ground scenes: (relative path, shapes, per-entity screening map, native FiftyOne tags)
+    # Coverage: 4 images with 3 screeners (alvin/simon/theodore), 2 images with 2 screeners,
+    #           2 images with 1 screener (singletons), 2 images with 0 screeners (unscreened).
     scenes = [
-        ("train/scene_01.png", [("crack", [0.10, 0.15, 0.30, 0.25]), ("spalling", [0.55, 0.45, 0.30, 0.35])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.1, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}}, ["split:train"]),
-        ("train/scene_02.png", [("spalling", [0.20, 0.20, 0.35, 0.30]), ("crack", [0.65, 0.55, 0.22, 0.25])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.4, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.5, "usable": True}}, ["split:train"]),
-        ("train/scene_03.png", [("rebar", [0.15, 0.30, 0.40, 0.25]), ("rebar", [0.60, 0.20, 0.25, 0.30])], {"alvin": {"blurry": True, "quality": "acceptable", "gsd": 2.3, "usable": True}, "simon": {"blurry": True, "quality": "poor", "gsd": 2.4, "usable": False}}, ["split:train"]),
-        ("train/scene_04.png", [("crack", [0.10, 0.10, 0.25, 0.25]), ("spalling", [0.42, 0.35, 0.25, 0.28]), ("rebar", [0.72, 0.60, 0.20, 0.25])], {"alvin": {"blurry": False, "quality": "good", "gsd": 0.9, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 0.9, "usable": True}}, ["split:train"]),
+        ("train/scene_01.png", [("crack", [0.10, 0.15, 0.30, 0.25]), ("spalling", [0.55, 0.45, 0.30, 0.35])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.1, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}, "theodore": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}}, ["split:train"]),
+        ("train/scene_02.png", [("spalling", [0.20, 0.20, 0.35, 0.30]), ("crack", [0.65, 0.55, 0.22, 0.25])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.4, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.5, "usable": True}, "theodore": {"blurry": False, "quality": "good", "gsd": 1.4, "usable": True}}, ["split:train"]),
+        ("train/scene_03.png", [("rebar", [0.15, 0.30, 0.40, 0.25]), ("rebar", [0.60, 0.20, 0.25, 0.30])], {"alvin": {"blurry": True, "quality": "acceptable", "gsd": 2.3, "usable": True}, "simon": {"blurry": True, "quality": "poor", "gsd": 2.4, "usable": False}, "theodore": {"blurry": True, "quality": "poor", "gsd": 2.3, "usable": False}}, ["split:train"]),
+        ("train/scene_04.png", [("crack", [0.10, 0.10, 0.25, 0.25]), ("spalling", [0.42, 0.35, 0.25, 0.28]), ("rebar", [0.72, 0.60, 0.20, 0.25])], {"alvin": {"blurry": False, "quality": "good", "gsd": 0.9, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 0.9, "usable": True}, "theodore": {"blurry": False, "quality": "acceptable", "gsd": 1.0, "usable": True}}, ["split:train"]),
         ("train/scene_05.png", [("crack", [0.25, 0.25, 0.40, 0.40])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.2, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.2, "usable": True}}, ["split:train"]),
-        ("train/scene_06_empty.png", [], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}}, ["split:train"]),
-        # test_01 & test_02 have 1 screener (alvin); test_03 & test_04 are unscreened (0 screeners)
+        ("train/scene_06_empty.png", [], {"simon": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}, "theodore": {"blurry": False, "quality": "acceptable", "gsd": 1.0, "usable": False}}, ["split:train"]),
+        # test_01 & test_02 have 1 screener (singletons); test_03 & test_04 are unscreened (0 screeners)
         ("test/test_01.png", [("crack", [0.15, 0.20, 0.32, 0.25]), ("spalling", [0.58, 0.42, 0.28, 0.30])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}}, ["split:test"]),
-        ("test/test_02.png", [("rebar", [0.22, 0.28, 0.45, 0.30])], {"alvin": {"blurry": False, "quality": "acceptable", "gsd": 1.8, "usable": True}}, ["split:test"]),
+        ("test/test_02.png", [("rebar", [0.22, 0.28, 0.45, 0.30])], {"theodore": {"blurry": False, "quality": "acceptable", "gsd": 1.8, "usable": True}}, ["split:test"]),
         ("test/test_03.png", [("spalling", [0.18, 0.18, 0.30, 0.32]), ("crack", [0.60, 0.50, 0.26, 0.28])], {}, ["split:test"]),
         ("test/test_04.png", [("rebar", [0.30, 0.30, 0.35, 0.30])], {}, ["split:test"]),
     ]
@@ -334,6 +338,7 @@ def build_mini_dataset(
 
     dataset.default_classes = ["crack", "rebar", "spalling"]
     set_screening_schema(dataset, DEFAULT_SCREENING_SCHEMA)
+    create_session(dataset, "s1", name="Round 1", description="Initial annotation round")
     create_job(
         dataset,
         job_id="demo_screening",
@@ -360,6 +365,25 @@ def build_mini_dataset(
         reviewer_ids=["admin"],
         autolabel_models=["model_yolo"],
         classes=["crack", "rebar", "spalling"],
+    )
+    save_sample_review(
+        dataset,
+        sample_ids[0],
+        "demo_bbox",
+        "alvin",
+        "admin",
+        status="approved",
+        comment="Clean boxes",
+    )
+    save_sample_review(
+        dataset,
+        sample_ids[1],
+        "demo_bbox",
+        "simon",
+        "admin",
+        status="rejected",
+        image_tags=["Missed instance"],
+        comment="Check right edge",
     )
     dataset.save()
     return dataset

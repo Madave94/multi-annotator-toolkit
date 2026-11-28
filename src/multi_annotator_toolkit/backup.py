@@ -22,7 +22,9 @@ from multi_annotator_toolkit.jobs import (
     SESSIONS_INFO_KEY,
     get_review_reasons,
     get_screening_schema,
+    set_review_reasons,
     set_screening_schema,
+    validate_review_reasons,
     validate_screening_schema,
 )
 from multi_annotator_toolkit.schema import (
@@ -443,6 +445,11 @@ def import_project_coco(
         if proj.get("screening_schema") is not None
         else []
     )
+    inc_review_reasons = (
+        validate_review_reasons(proj["review_reasons"])
+        if proj.get("review_reasons") is not None
+        else None
+    )
     inc_entity_types: dict[str, str] = dict(proj.get("entity_types") or {})
     inc_sessions: dict[str, Any] = dict(proj.get("sessions") or {})
     inc_jobs: dict[str, Any] = dict(proj.get("jobs") or {})
@@ -520,6 +527,11 @@ def import_project_coco(
         inc_assigned = [str(e) for e in (img_info.get("assigned_entities") or elist)]
         inc_screening = dict(img_info.get("screening") or {})
         inc_screening_done = [str(e) for e in (img_info.get("screening_completed_entities") or [])]
+        inc_reviews = {
+            str(k): dict(v)
+            for k, v in (img_info.get("reviews") or {}).items()
+            if isinstance(v, dict)
+        }
         inc_tags = [str(t) for t in (img_info.get("tags") or [])]
         img_anns = anns_by_img.get(img_id, {})
 
@@ -541,6 +553,7 @@ def import_project_coco(
                     "assigned": inc_assigned,
                     "screening": inc_screening,
                     "screening_done": inc_screening_done,
+                    "reviews": inc_reviews,
                     "tags": inc_tags,
                     "anns": img_anns,
                 }
@@ -657,11 +670,49 @@ def import_project_coco(
                         extra_sessions[new_eid].append(sid)
                 kept_both_fields += 1
 
+        cur_reviews = {
+            str(k): dict(v)
+            for k, v in (
+                (existing_sample[REVIEWS_FIELD] or {})
+                if existing_sample.has_field(REVIEWS_FIELD)
+                else {}
+            ).items()
+            if isinstance(v, dict)
+        }
+        review_updates: dict[str, dict[str, Any]] = {}
+        for rkey, inc_rec in inc_reviews.items():
+            cur_rec = cur_reviews.get(rkey)
+            if cur_rec is None:
+                review_updates[rkey] = dict(inc_rec)
+                added_entity_fields += 1
+            elif cur_rec == inc_rec:
+                unchanged_skipped += 1
+            else:
+                conflicts.append(
+                    {
+                        "file_name": fname,
+                        "task": "review",
+                        "entity_id": rkey,
+                        "existing": cur_rec,
+                        "incoming": inc_rec,
+                    }
+                )
+                if on_conflict == "overwrite":
+                    review_updates[rkey] = dict(inc_rec)
+                    overwritten_fields += 1
+                elif on_conflict == "skip":
+                    skipped_conflicts += 1
+                elif on_conflict == "keep-both":
+                    new_rkey = f"{rkey}_{clean_suffix}"
+                    review_updates[new_rkey] = dict(inc_rec)
+                    kept_both_fields += 1
+
         update_plans.append(
             {
                 "sample": existing_sample,
                 "field_writes": field_writes,
                 "screening_updates": screening_updates,
+                "review_updates": review_updates,
                 "extra_entities": extra_entities,
                 "extra_sessions": extra_sessions,
                 "extra_assigned": extra_assigned,
@@ -692,9 +743,9 @@ def import_project_coco(
             f"Import aborted due to {len(conflicts)} conflict(s) (on_conflict='fail'):"
         ]
         for c in conflicts[:20]:
-            if c["task"] == "screening":
+            if c["task"] in ("screening", "review"):
                 lines.append(
-                    f"  - {c['file_name']} [screening] entity={c['entity_id']} "
+                    f"  - {c['file_name']} [{c['task']}] entity={c['entity_id']} "
                     f"existing={c['existing']!r} vs incoming={c['incoming']!r}"
                 )
             else:
@@ -736,6 +787,17 @@ def import_project_coco(
             cur_keys.add(spec["key"])
     if cur_schema:
         set_screening_schema(dataset, cur_schema)
+
+    if inc_review_reasons is not None:
+        if is_fresh or on_conflict == "overwrite":
+            set_review_reasons(dataset, inc_review_reasons)
+        else:
+            cur_rr = get_review_reasons(dataset)
+            merged_rr = {
+                "instance": list(dict.fromkeys(cur_rr["instance"] + inc_review_reasons["instance"])),
+                "image": list(dict.fromkeys(cur_rr["image"] + inc_review_reasons["image"])),
+            }
+            set_review_reasons(dataset, merged_rr)
 
     sessions = dict(dataset.info.get(SESSIONS_INFO_KEY) or {})
     for sid_k, sspec in inc_sessions.items():
@@ -781,6 +843,7 @@ def import_project_coco(
             ASSIGNED_ENTITIES_FIELD: plan["assigned"],
             SCREENING_FIELD: plan["screening"],
             SCREENING_COMPLETED_FIELD: plan["screening_done"],
+            REVIEWS_FIELD: plan["reviews"],
             "coco_image_id": plan["img_id"],
         }
         for (task, eid, sid), raw_anns in plan["anns"].items():
@@ -807,6 +870,15 @@ def import_project_coco(
             cur_t = dict(sample[SCREENING_FIELD] or {})
             cur_t.update(plan["screening_updates"])
             sample[SCREENING_FIELD] = cur_t
+            changed = True
+        if plan["review_updates"]:
+            cur_r = (
+                dict(sample[REVIEWS_FIELD] or {})
+                if sample.has_field(REVIEWS_FIELD)
+                else {}
+            )
+            cur_r.update(plan["review_updates"])
+            sample[REVIEWS_FIELD] = cur_r
             changed = True
         if (
             changed

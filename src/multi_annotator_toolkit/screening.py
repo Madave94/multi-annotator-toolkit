@@ -140,10 +140,20 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
     screened_imgs_by_key: dict[str, int] = {f["key"]: 0 for f in schema}
     exact_agree_by_key: dict[str, int] = {f["key"]: 0 for f in schema}
     multi_imgs_by_key: dict[str, int] = {f["key"]: 0 for f in schema}
+    disagreed_by_key: dict[str, list[str]] = {f["key"]: [] for f in schema}
 
     entity_screened_counts: Counter[str] = Counter()
     entity_disagree_counts: Counter[str] = Counter()
     entity_multi_counts: Counter[str] = Counter()
+    entity_sample_ids: dict[str, list[str]] = {}
+    coverage_sample_ids: dict[str, list[str]] = {}
+
+    # Pairwise overlap tracking: scope ("__all__" or attr key) -> (e1, e2) -> lists of sample IDs
+    pair_shared: dict[str, dict[tuple[str, str], list[str]]] = {"__all__": {}}
+    pair_disagreed: dict[str, dict[tuple[str, str], list[str]]] = {"__all__": {}}
+    for f in schema:
+        pair_shared[f["key"]] = {}
+        pair_disagreed[f["key"]] = {}
 
     per_image: list[dict[str, Any]] = []
     disagreed_sample_ids: list[str] = []
@@ -157,13 +167,19 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
         active_entities = {
             eid: vals for eid, vals in smap.items() if isinstance(vals, dict) and vals
         }
+        cov_key = str(len(active_entities))
+        coverage_sample_ids.setdefault(cov_key, []).append(sid)
+
         if not active_entities:
             unscreened_sample_ids.append(sid)
         for eid in active_entities:
             entity_screened_counts[eid] += 1
+            entity_sample_ids.setdefault(eid, []).append(sid)
 
         img_has_disagreement = False
         attr_summary: dict[str, dict[str, Any]] = {}
+        norm_by_ent: dict[str, dict[str, Any]] = {eid: {} for eid in active_entities}
+
         for field in schema:
             key = field["key"]
             ftype = field["type"]
@@ -172,6 +188,9 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
                 for eid, vals in active_entities.items()
                 if key in vals and vals[key] is not None
             ]
+            for eid, nv in ent_vals:
+                norm_by_ent[eid][key] = nv
+
             raw_vals = [v for _, v in ent_vals]
             if not raw_vals:
                 attr_summary[key] = {"consensus": None, "status": "empty", "n_screeners": 0}
@@ -192,6 +211,7 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
                     status = "agree"
                 else:
                     img_has_disagreement = True
+                    disagreed_by_key[key].append(sid)
                     status = "disagree"
                 attr_summary[key] = {
                     "consensus": cons,
@@ -203,6 +223,25 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
                     if not agreed and v != cons:
                         entity_disagree_counts[eid] += 1
 
+        # Pairwise screener overlap & disagreement tracking on this sample
+        sorted_eids = sorted(active_entities.keys())
+        for i in range(len(sorted_eids)):
+            for j in range(i + 1, len(sorted_eids)):
+                e1, e2 = sorted_eids[i], sorted_eids[j]
+                pair = (e1, e2)
+                m1, m2 = norm_by_ent[e1], norm_by_ent[e2]
+                common_keys = [k for k in m1 if k in m2]
+                if common_keys:
+                    pair_shared["__all__"].setdefault(pair, []).append(sid)
+                    any_diff = False
+                    for k in common_keys:
+                        pair_shared[k].setdefault(pair, []).append(sid)
+                        if m1[k] != m2[k]:
+                            any_diff = True
+                            pair_disagreed[k].setdefault(pair, []).append(sid)
+                    if any_diff:
+                        pair_disagreed["__all__"].setdefault(pair, []).append(sid)
+
         if img_has_disagreement:
             disagreed_sample_ids.append(sid)
 
@@ -211,7 +250,7 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
                 "sample_id": sid,
                 "file_name": rel_names.get(sid, Path(sample.filepath).name),
                 "screener_count": len(active_entities),
-                "screeners": sorted(active_entities.keys()),
+                "screeners": sorted_eids,
                 "has_disagreement": img_has_disagreement,
                 "attributes": attr_summary,
             }
@@ -246,8 +285,31 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
             "multi_screened_images": multi_n,
             "exact_agreement": exact,
             "krippendorff_alpha": alpha,
+            "disagreed_images": len(disagreed_by_key[key]),
+            "disagreed_sample_ids": disagreed_by_key[key],
             "distribution": dist,
         }
+
+    # Build symmetric pairwise overlap matrices (overall + per-attribute)
+    all_screeners = sorted(entity_screened_counts.keys())
+    pairwise_overlap: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
+    for scope, shared_map in pair_shared.items():
+        dis_map = pair_disagreed[scope]
+        matrix: dict[str, dict[str, dict[str, Any]]] = {e: {} for e in all_screeners}
+        for (e1, e2), sids in shared_map.items():
+            dis_sids = dis_map.get((e1, e2), [])
+            n_shared = len(sids)
+            agree_rate = round((n_shared - len(dis_sids)) / n_shared, 4) if n_shared > 0 else None
+            entry = {
+                "shared_images": n_shared,
+                "disagreed_images": len(dis_sids),
+                "exact_agreement": agree_rate,
+                "shared_sample_ids": list(sids),
+                "disagreed_sample_ids": list(dis_sids),
+            }
+            matrix[e1][e2] = entry
+            matrix[e2][e1] = entry
+        pairwise_overlap[scope] = matrix
 
     entities_report = {
         eid: {
@@ -258,6 +320,7 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
                 if entity_multi_counts[eid] > 0
                 else None
             ),
+            "sample_ids": entity_sample_ids.get(eid, []),
         }
         for eid, cnt in sorted(entity_screened_counts.items())
     }
@@ -269,6 +332,8 @@ def analyze_screening(dataset: fo.Dataset) -> dict[str, Any]:
         "unscreened_images": len(unscreened_sample_ids),
         "disagreed_images": len(disagreed_sample_ids),
         "disagreed_sample_ids": disagreed_sample_ids,
+        "coverage_sample_ids": dict(sorted(coverage_sample_ids.items(), key=lambda kv: int(kv[0]))),
+        "pairwise_overlap": pairwise_overlap,
         "attributes": attributes_report,
         "entities": entities_report,
         "per_image": per_image,

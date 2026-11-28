@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import fiftyone as fo
+from PIL import Image
 from pydantic import BaseModel
 import uvicorn
 
@@ -664,7 +666,11 @@ def create_app(
         }
 
     @app.get("/api/samples/{sample_id}/image")
-    def api_sample_image(sample_id: str, _: dict[str, Any] = Depends(get_current_user)):
+    def api_sample_image(
+        sample_id: str,
+        thumb: int | None = None,
+        _: dict[str, Any] = Depends(get_current_user),
+    ):
         try:
             sample = dataset[sample_id]
         except KeyError as exc:
@@ -672,6 +678,18 @@ def create_app(
         img_path = Path(sample.filepath)
         if not img_path.is_file():
             raise HTTPException(status_code=404, detail="Image file missing on disk.")
+        if thumb is not None:
+            size = max(32, min(512, int(thumb)))
+            with Image.open(img_path) as im:
+                im = im.convert("RGB")
+                im.thumbnail((size, size))
+                buf = io.BytesIO()
+                im.save(buf, format="JPEG", quality=80)
+            return Response(
+                content=buf.getvalue(),
+                media_type="image/jpeg",
+                headers={"Cache-Control": "private, max-age=3600"},
+            )
         return FileResponse(img_path)
 
     @app.get("/api/jobs/{job_id}/samples/{sample_id}")

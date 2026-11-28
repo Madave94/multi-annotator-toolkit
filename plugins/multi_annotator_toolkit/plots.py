@@ -339,3 +339,146 @@ def build_sessions_figure(
         "legend": {"orientation": "h", "y": -0.22},
     }
     return traces, layout
+
+
+def build_screening_attributes_figure(
+    attributes: dict[str, dict[str, Any]],
+) -> tuple[list[dict], dict] | None:
+    keys = list(attributes.keys())
+    if not keys:
+        return None
+    alphas = [attributes[k].get("krippendorff_alpha") for k in keys]
+    exacts = [attributes[k].get("exact_agreement") for k in keys]
+    dis_txt = [
+        f"{attributes[k].get('disagreed_images', 0)} disagreed"
+        for k in keys
+    ]
+    data = [
+        {
+            "name": "Krippendorff α",
+            "type": "bar",
+            "x": keys,
+            "y": alphas,
+            "text": [f"{a:.2f}" if a is not None else "—" for a in alphas],
+            "textposition": "outside",
+            "marker": {"color": "#3B82F6"},
+        },
+        {
+            "name": "Exact Agreement",
+            "type": "bar",
+            "x": keys,
+            "y": exacts,
+            "text": dis_txt,
+            "textposition": "outside",
+            "marker": {"color": "#10B981"},
+        },
+    ]
+    layout = {
+        **BASE_LAYOUT,
+        "barmode": "group",
+        "height": 380,
+        "title": {"text": "Quality Screening — Per-Attribute Agreement (Click Bar to Filter Disagreed)"},
+        "xaxis": {"title": "Screening Attribute"},
+        "yaxis": {"title": "Score", "range": [-1.05, 1.18]},
+        "margin": {"l": 55, "r": 20, "t": 45, "b": 60},
+        "legend": {"orientation": "h", "y": -0.22},
+    }
+    return data, layout
+
+
+def build_screening_overlap_figure(
+    report: dict[str, Any], attr_scope: str = "__all__"
+) -> tuple[list[dict], dict] | None:
+    matrix = (report.get("pairwise_overlap") or {}).get(attr_scope) or {}
+    entities = sorted(report.get("entities", {}).keys())
+    if not entities:
+        return None
+    z: list[list[float | None]] = []
+    text: list[list[str]] = []
+    for e1 in entities:
+        row_z: list[float | None] = []
+        row_t: list[str] = []
+        for e2 in entities:
+            if e1 == e2:
+                cnt = report["entities"][e1]["screened_images"]
+                row_z.append(None)
+                row_t.append(f"n={cnt}")
+            else:
+                cell = matrix.get(e1, {}).get(e2)
+                if not cell or cell["shared_images"] == 0:
+                    row_z.append(None)
+                    row_t.append("0 shared")
+                else:
+                    ag = cell["exact_agreement"]
+                    n_sh = cell["shared_images"]
+                    n_dis = cell["disagreed_images"]
+                    row_z.append(ag)
+                    pct = f"{ag * 100:.0f}%" if ag is not None else "—"
+                    row_t.append(f"{pct}<br>({n_dis} diff / {n_sh})")
+        z.append(row_z)
+        text.append(row_t)
+
+    scope_lbl = "All Attributes" if attr_scope == "__all__" else f"Attribute: {attr_scope}"
+    data = [
+        {
+            "type": "heatmap",
+            "x": entities,
+            "y": entities,
+            "z": z,
+            "text": text,
+            "texttemplate": "%{text}",
+            "zmin": 0.0,
+            "zmax": 1.0,
+            "colorscale": "RdYlGn",
+        }
+    ]
+    layout = {
+        **BASE_LAYOUT,
+        "height": 380,
+        "title": {"text": f"Screener Overlap & Agreement ({scope_lbl})"},
+        "margin": {"l": 85, "r": 40, "t": 45, "b": 70},
+    }
+    return data, layout
+
+
+def build_screening_coverage_figure(
+    coverage_sample_ids: dict[str, list[str]],
+) -> tuple[list[dict], dict] | None:
+    if not coverage_sample_ids:
+        return None
+    keys = sorted(coverage_sample_ids.keys(), key=int)
+    labels = []
+    counts = []
+    colors = []
+    for k in keys:
+        n = int(k)
+        if n == 0:
+            labels.append("0 (Unscreened)")
+            colors.append("#9CA3AF")
+        elif n == 1:
+            labels.append("1 (Singleton)")
+            colors.append("#F59E0B")
+        else:
+            labels.append(f"{n} Screeners")
+            colors.append("#3B82F6" if n == 2 else "#10B981")
+        counts.append(len(coverage_sample_ids[k]))
+
+    data = [
+        {
+            "type": "bar",
+            "x": labels,
+            "y": counts,
+            "text": [str(c) for c in counts],
+            "textposition": "outside",
+            "marker": {"color": colors},
+        }
+    ]
+    layout = {
+        **BASE_LAYOUT,
+        "height": 380,
+        "title": {"text": "Quality Screening Coverage (Click Bar to Filter Grid)"},
+        "xaxis": {"title": "Screeners per Image"},
+        "yaxis": {"title": "Images"},
+        "margin": {"l": 55, "r": 20, "t": 45, "b": 60},
+    }
+    return data, layout

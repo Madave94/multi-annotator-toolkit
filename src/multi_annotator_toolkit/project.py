@@ -192,7 +192,7 @@ def apply_project_config(
             raise FileNotFoundError(f"Configured images_dir not found: {images_dir}")
         existing_fps = {str(Path(fp).resolve()) for fp in dataset.values("filepath")}
         new_samples: list[fo.Sample] = []
-        for path in sorted(images_dir.iterdir()):
+        for path in sorted(images_dir.rglob("*")):
             if not path.is_file() or path.suffix.lower() not in IMAGE_EXTENSIONS:
                 continue
             resolved = str(path.resolve())

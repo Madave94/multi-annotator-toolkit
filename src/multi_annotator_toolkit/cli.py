@@ -247,9 +247,9 @@ def import_main() -> None:
         f"conflicts={len(res['conflicts'])})."
     )
     for c in res["conflicts"][:20]:
-        if c["task"] == "screening":
+        if c["task"] in ("screening", "review"):
             print(
-                f"  [Conflict] {c['file_name']} [screening] entity={c['entity_id']} "
+                f"  [Conflict] {c['file_name']} [{c['task']}] entity={c['entity_id']} "
                 f"(existing={c['existing']!r} vs incoming={c['incoming']!r})"
             )
         else:

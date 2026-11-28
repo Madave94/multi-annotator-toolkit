@@ -126,49 +126,51 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
       row.appendChild(lbl);
       wrap.appendChild(row);
 
-      const childrenBox = document.createElement("div");
-      childrenBox.className = `tree-children ${expanded ? "" : "collapsed"}`;
+      if (expanded) {
+        const childrenBox = document.createElement("div");
+        childrenBox.className = "tree-children";
 
-      Array.from(node.children.values())
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .forEach((child) => childrenBox.appendChild(renderNode(child)));
+        Array.from(node.children.values())
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .forEach((child) => childrenBox.appendChild(renderNode(child)));
 
-      node.images.forEach((img) => {
-        const imgRow = document.createElement("div");
-        imgRow.className = "tree-row";
-        imgRow.innerHTML = `<span class="tree-caret-spacer"></span>`;
-        const imgLbl = document.createElement("label");
-        imgLbl.className = "tree-label";
-        const imgCb = document.createElement("input");
-        imgCb.type = "checkbox";
-        const isLocked = state.adminLockedSampleIds.has(img.id);
-        imgCb.checked = state.adminSelectedIds.has(img.id);
-        imgCb.disabled = isLocked;
-        imgCb.onchange = () => {
-          if (isLocked) return;
-          if (imgCb.checked) state.adminSelectedIds.add(img.id);
-          else state.adminSelectedIds.delete(img.id);
-          setManualFilterOverride(hasActiveAdvancedFilters());
-          renderFolderTree();
-          refreshJobPreview();
-        };
-        imgLbl.appendChild(imgCb);
-        const imgName = document.createElement("span");
-        imgName.className = "tree-name";
-        imgName.textContent = img.filename;
-        imgLbl.appendChild(imgName);
-        if (isLocked) {
-          const lockSpan = document.createElement("span");
-          lockSpan.className = "tree-lock";
-          lockSpan.title = "Image already has annotations/screening in this job and cannot be removed";
-          lockSpan.textContent = "🔒";
-          imgLbl.appendChild(lockSpan);
-        }
-        imgRow.appendChild(imgLbl);
-        childrenBox.appendChild(imgRow);
-      });
+        node.images.forEach((img) => {
+          const imgRow = document.createElement("div");
+          imgRow.className = "tree-row";
+          imgRow.innerHTML = `<span class="tree-caret-spacer"></span>`;
+          const imgLbl = document.createElement("label");
+          imgLbl.className = "tree-label";
+          const imgCb = document.createElement("input");
+          imgCb.type = "checkbox";
+          const isLocked = state.adminLockedSampleIds.has(img.id);
+          imgCb.checked = state.adminSelectedIds.has(img.id);
+          imgCb.disabled = isLocked;
+          imgCb.onchange = () => {
+            if (isLocked) return;
+            if (imgCb.checked) state.adminSelectedIds.add(img.id);
+            else state.adminSelectedIds.delete(img.id);
+            setManualFilterOverride(hasActiveAdvancedFilters());
+            renderFolderTree();
+            refreshJobPreview();
+          };
+          imgLbl.appendChild(imgCb);
+          const imgName = document.createElement("span");
+          imgName.className = "tree-name";
+          imgName.textContent = img.filename;
+          imgLbl.appendChild(imgName);
+          if (isLocked) {
+            const lockSpan = document.createElement("span");
+            lockSpan.className = "tree-lock";
+            lockSpan.title = "Image already has annotations/screening in this job and cannot be removed";
+            lockSpan.textContent = "🔒";
+            imgLbl.appendChild(lockSpan);
+          }
+          imgRow.appendChild(imgLbl);
+          childrenBox.appendChild(imgRow);
+        });
 
-      wrap.appendChild(childrenBox);
+        wrap.appendChild(childrenBox);
+      }
       return wrap;
     }
 
@@ -254,16 +256,17 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
     });
   }
 
-  function renderPreviewPayload(res) {
-    const countEl = $("#job-preview-count");
-    const gridEl = $("#job-preview-grid");
-    const createBtn = $("#btn-create-job");
-    const matched = res.matched_count || 0;
-    const total = res.total_samples || 0;
-    countEl.textContent = `${matched} / ${total} images selected`;
-    countEl.className = `badge ${matched > 0 ? "badge-ok" : "badge-empty"}`;
-    createBtn.disabled = matched === 0;
+  let lastPreviewPayload = null;
 
+  function renderPreviewGrid() {
+    const gridEl = $("#job-preview-grid");
+    const detailsEl = $("#job-preview-details");
+    if (detailsEl && !detailsEl.open) {
+      gridEl.innerHTML = "";
+      return;
+    }
+    const res = lastPreviewPayload;
+    const matched = res?.matched_count || 0;
     if (!matched) {
       gridEl.innerHTML = `<div class="muted">No images selected.</div>`;
       return;
@@ -274,7 +277,7 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
         .map(
           (s) => `
           <div class="preview-thumb" title="${s.folder === "." ? s.filename : `${s.folder}/${s.filename}`}">
-            <img src="/api/samples/${s.id}/image" alt="${s.filename}" loading="lazy" />
+            <img src="/api/samples/${s.id}/image?thumb=160" alt="${s.filename}" loading="lazy" />
             <span class="preview-thumb-name">${s.filename}</span>
           </div>`
         )
@@ -282,6 +285,20 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
       (extra > 0
         ? `<div class="preview-thumb" style="justify-content:center;align-items:center;"><span class="muted">+${extra} more</span></div>`
         : "");
+  }
+
+  $("#job-preview-details")?.addEventListener("toggle", renderPreviewGrid);
+
+  function renderPreviewPayload(res) {
+    lastPreviewPayload = res;
+    const countEl = $("#job-preview-count");
+    const createBtn = $("#btn-create-job");
+    const matched = res.matched_count || 0;
+    const total = res.total_samples || 0;
+    countEl.textContent = `${matched} / ${total} images selected`;
+    countEl.className = `badge ${matched > 0 ? "badge-ok" : "badge-empty"}`;
+    createBtn.disabled = matched === 0;
+    renderPreviewGrid();
   }
 
   function hasActiveAdvancedFilters() {

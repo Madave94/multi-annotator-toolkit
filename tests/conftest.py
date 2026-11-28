@@ -1,15 +1,17 @@
-"""Shared pytest fixtures: synthetic mini-datasets (alvin, simon, theodore) and plugin context."""
+"""Shared pytest fixtures anchored to the canonical living mini-datasets (`demo.py`)."""
 
 from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 import uuid
 
 import fiftyone as fo
 import pytest
 
+from multi_annotator_toolkit.backup import export_project_coco, import_project_coco
 from multi_annotator_toolkit.demo import (
     build_mini_dataset,
     build_mini_session_dataset,
@@ -20,7 +22,10 @@ PLUGINS_DIR = Path(__file__).resolve().parents[1] / "plugins"
 
 @pytest.fixture()
 def mini_dataset(tmp_path):
-    """6-image synthetic dataset with alvin, simon, theodore, model_yolo, and pending dave."""
+    """Canonical 10-image dataset (`train/` + `test/`) covering all v0.6.2 features:
+    bbox/segm, 3 humans + model_yolo + pending dave, unregistered rtdetr_preds/sam_preds,
+    per-entity quality screening (agree/disagree/single/unscreened), sessions, jobs, and reviews.
+    """
     name = f"mat_mini_{uuid.uuid4().hex[:8]}"
     ds = build_mini_dataset(name, tmp_path / "mini_imgs", persistent=False, reset=True)
     try:
@@ -32,7 +37,7 @@ def mini_dataset(tmp_path):
 
 @pytest.fixture()
 def mini_session_dataset(tmp_path):
-    """3-image multi-session dataset with alvin, simon, theodore across sessions 1 & 2."""
+    """Canonical 3-image multi-session dataset with alvin, simon, theodore across sessions 1 & 2."""
     name = f"mat_mini_sess_{uuid.uuid4().hex[:8]}"
     ds = build_mini_session_dataset(
         name, tmp_path / "mini_sess_imgs", persistent=False, reset=True
@@ -42,6 +47,54 @@ def mini_session_dataset(tmp_path):
     finally:
         if fo.dataset_exists(name):
             fo.delete_dataset(name)
+
+
+@pytest.fixture()
+def mini_export(mini_dataset, tmp_path):
+    """Canonical `mat-export` backup JSON + images_dir derived directly from `mini_dataset`."""
+    out_json = export_project_coco(
+        mini_dataset, tmp_path / "mini_backup.json", verified_only=False
+    )
+    return {
+        "dataset": mini_dataset,
+        "json_path": out_json,
+        "images_dir": tmp_path / "mini_imgs",
+    }
+
+
+@pytest.fixture()
+def mini_fork_pair(mini_export, tmp_path):
+    """Two datasets (`ds_a`, `ds_b`) cloned from the same `mini_dataset` ancestor for merge/conflict tests."""
+    ds_a = mini_export["dataset"]
+    name_b = f"mat_fork_b_{uuid.uuid4().hex[:8]}"
+    import_project_coco(
+        name_b,
+        mini_export["json_path"],
+        mini_export["images_dir"],
+        persistent=False,
+    )
+    ds_b = fo.load_dataset(name_b)
+    try:
+        yield {
+            "ds_a": ds_a,
+            "ds_b": ds_b,
+            "images_dir": mini_export["images_dir"],
+            "ancestor_json": mini_export["json_path"],
+        }
+    finally:
+        if fo.dataset_exists(name_b):
+            fo.delete_dataset(name_b)
+
+
+@pytest.fixture()
+def run_cli(monkeypatch, capsys):
+    """Invoke a CLI `*_main()` entrypoint with patched `sys.argv` and return captured stdout."""
+    def _run(fn, argv: list[str]) -> str:
+        monkeypatch.setattr(sys, "argv", argv)
+        fn()
+        return capsys.readouterr().out
+
+    return _run
 
 
 @pytest.fixture(scope="session")

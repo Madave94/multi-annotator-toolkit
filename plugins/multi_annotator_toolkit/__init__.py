@@ -49,6 +49,9 @@ build_principled_figure = _plots.build_principled_figure
 build_principled_table_md = _plots.build_principled_table_md
 build_sessions_figure = _plots.build_sessions_figure
 build_vitality_figure = _plots.build_vitality_figure
+build_screening_attributes_figure = _plots.build_screening_attributes_figure
+build_screening_overlap_figure = _plots.build_screening_overlap_figure
+build_screening_coverage_figure = _plots.build_screening_coverage_figure
 
 _ICON_DIR = Path(__file__).resolve().parent / "assets"
 _STATUS_ORDER = ["human", "auto_accepted", "auto_edited", "auto_unverified"]
@@ -1239,17 +1242,17 @@ class RegisterEntityField(foo.Operator):
         return types.Property(outputs, view=types.View(label="Registered Entity Field"))
 
 
-class ScreeningDiagnostics(foo.Operator):
-    """Analyze Quality Screening agreement (Krippendorff's α), filter disagreed images, and export CSVs."""
+class ExportScreeningReport(foo.Operator):
+    """Export Quality Screening ratings, consensus, and agreement summary to CSV & JSON."""
 
     @property
     def config(self):
         return foo.OperatorConfig(
-            name="screening_diagnostics",
-            label="MAT: Screening Diagnostics & Export",
+            name="export_screening_report",
+            label="MAT: Export Screening Report (CSV / JSON)",
             description=(
-                "Compute per-attribute Quality Screening agreement (exact % and Krippendorff's α), "
-                "filter the FiftyOne grid to disagreed images, or export tidy CSV/JSON tables."
+                "Export Quality Screening data to screening_long.csv, screening_consensus.csv, "
+                "and screening_summary.json."
             ),
             dynamic=True,
             **_OPERATOR_ICON_KWARGS,
@@ -1257,107 +1260,239 @@ class ScreeningDiagnostics(foo.Operator):
 
     def resolve_input(self, ctx):
         inputs = types.Object()
-        action_dd = types.DropdownView()
-        action_dd.add_choice(
-            "summary",
-            label="Show Agreement Summary",
-            description="Compute per-attribute exact agreement & Krippendorff's α",
-        )
-        action_dd.add_choice(
-            "filter_disagreed",
-            label="Filter Grid to Disagreed Images",
-            description="Show only images where screeners disagreed on at least one attribute",
-        )
-        action_dd.add_choice(
-            "export",
-            label="Export Screening CSVs & Summary JSON",
-            description="Write screening_long.csv, screening_consensus.csv, and screening_summary.json",
-        )
-        inputs.enum(
-            "action",
-            ["summary", "filter_disagreed", "export"],
-            default="summary",
-            label="Action",
-            view=action_dd,
+        inputs.str(
+            "output_dir",
+            default="./screening_report",
+            label="Output Directory",
             required=True,
         )
-        if ctx.params.get("action") == "export":
-            inputs.str(
-                "output_dir",
-                default="./screening_report",
-                label="Output Directory",
-                required=True,
-            )
-        return types.Property(inputs, view=types.View(label="Quality Screening Diagnostics & Export"))
+        return types.Property(inputs, view=types.View(label="Export Quality Screening Report"))
 
     def execute(self, ctx):
-        from multi_annotator_toolkit.screening import analyze_screening, export_screening_tables
+        from multi_annotator_toolkit.screening import export_screening_tables
 
-        action = ctx.params.get("action", "summary")
-        if action == "export":
-            res = export_screening_tables(ctx.dataset, ctx.params["output_dir"])
-            summary = res["summary"]
-            files_md = (
-                f"\n\n**Exported files:**\n"
-                f"- Long CSV: `{res['long_csv']}`\n"
-                f"- Consensus CSV: `{res['consensus_csv']}`\n"
-                f"- Summary JSON: `{res['summary_json']}`"
-            )
-        else:
-            summary = analyze_screening(ctx.dataset)
-            files_md = ""
-
-        if action == "filter_disagreed":
-            dis_ids = summary["disagreed_sample_ids"]
-            view = ctx.dataset.select(dis_ids) if dis_ids else ctx.dataset.limit(0)
-            ctx.ops.set_view(view)
-
-        rows = [
-            "| Attribute | Type | Screened | Multi-Screened | Exact Agreement | Krippendorff α |",
-            "|---|---|---:|---:|---:|---:|",
-        ]
-        for key, info in summary["attributes"].items():
-            exact_s = f"{info['exact_agreement'] * 100:.1f}%" if info["exact_agreement"] is not None else "—"
-            alpha_s = f"{info['krippendorff_alpha']:.4f}" if info["krippendorff_alpha"] is not None else "—"
-            rows.append(
-                f"| `{key}` | `{info['type']}` | {info['screened_images']} | "
-                f"{info['multi_screened_images']} | {exact_s} | {alpha_s} |"
-            )
-
-        ent_rows = []
-        if summary["entities"]:
-            ent_rows.append("\n**Per-Screener Summary:**\n")
-            ent_rows.append("| Screener | Screened Images | Off-Consensus Rate |")
-            ent_rows.append("|---|---:|---:|")
-            for eid, einfo in summary["entities"].items():
-                rate_s = (
-                    f"{einfo['off_consensus_rate'] * 100:.1f}%"
-                    if einfo["off_consensus_rate"] is not None
-                    else "—"
-                )
-                ent_rows.append(f"| `{eid}` | {einfo['screened_images']} | {rate_s} |")
-
-        header = (
-            f"**Dataset:** `{summary['dataset']}` | **Screened:** `{summary['screened_images']}/{summary['total_images']}` | "
-            f"**Disagreed:** `{summary['disagreed_images']}`\n\n"
-        )
-        report_md = header + "\n".join(rows) + ("\n" + "\n".join(ent_rows) if ent_rows else "") + files_md
+        res = export_screening_tables(ctx.dataset, ctx.params["output_dir"])
+        summary = res["summary"]
         return {
-            "report_md": report_md,
+            "output_dir": res["output_dir"],
+            "long_csv": res["long_csv"],
+            "consensus_csv": res["consensus_csv"],
+            "summary_json": res["summary_json"],
             "screened_images": summary["screened_images"],
             "disagreed_images": summary["disagreed_images"],
         }
 
     def resolve_output(self, ctx):
         outputs = types.Object()
-        outputs.str("report_md", label="Screening Diagnostics", view=types.MarkdownView())
-        return types.Property(outputs, view=types.View(label="Quality Screening Report"))
+        outputs.str("output_dir", label="Output Directory")
+        outputs.str("long_csv", label="Long CSV (Image × Screener)")
+        outputs.str("consensus_csv", label="Consensus CSV (Per Image)")
+        outputs.str("summary_json", label="Summary JSON")
+        outputs.int("screened_images", label="Screened Images")
+        outputs.int("disagreed_images", label="Disagreed Images")
+        return types.Property(outputs, view=types.View(label="Exported Screening Report"))
+
+
+class ScreeningPanel(foo.Panel):
+    """Dedicated FiftyOne panel for interactive Quality Screening diagnostics & click-to-filter."""
+
+    @property
+    def config(self):
+        return foo.PanelConfig(
+            name="screening_panel",
+            label="Quality Screening Diagnostics",
+            category=focat.Categories.ANALYZE,
+            allow_multiple=False,
+            surfaces="grid",
+            help_markdown=(
+                "Inspect Quality Screening agreement (Krippendorff's α), pairwise screener overlap, "
+                "and coverage tiers. Click any bar or heatmap cell to filter the grid."
+            ),
+            **_PANEL_ICON_KWARGS,
+        )
+
+    def resolve_panel_config(self):
+        cfg = super().resolve_panel_config()
+        cfg["_builtin"] = True
+        return cfg
+
+    def on_load(self, ctx):
+        if not ctx.panel.state.view_mode:
+            ctx.panel.state.view_mode = "screening_attrs"
+        if not ctx.panel.state.screening_attr_scope:
+            ctx.panel.state.screening_attr_scope = "__all__"
+        ctx.ops.split_panel("screening_panel", layout="horizontal")
+
+    def on_mode_change(self, ctx):
+        ctx.panel.state.view_mode = ctx.params["value"]
+
+    def on_attr_change(self, ctx):
+        ctx.panel.state.screening_attr_scope = ctx.params["value"]
+
+    def on_reset(self, ctx):
+        ctx.ops.clear_view()
+
+    def on_plot_click(self, ctx):
+        from multi_annotator_toolkit.screening import analyze_screening
+
+        mode = ctx.panel.state.view_mode or "screening_attrs"
+        report = analyze_screening(ctx.dataset)
+        if mode == "screening_attrs":
+            attr_key = ctx.params.get("x")
+            if attr_key and attr_key in report["attributes"]:
+                sids = report["attributes"][attr_key]["disagreed_sample_ids"]
+                ctx.ops.set_view(view=ctx.dataset.select(sids) if sids else ctx.dataset.limit(0))
+        elif mode == "screening_overlap":
+            e1 = ctx.params.get("x")
+            e2 = ctx.params.get("y")
+            if not e1 or not e2:
+                return
+            if e1 == e2:
+                sids = report["entities"].get(e1, {}).get("sample_ids", [])
+            else:
+                scope = ctx.panel.state.screening_attr_scope or "__all__"
+                cell = (report["pairwise_overlap"].get(scope) or {}).get(e1, {}).get(e2)
+                sids = cell["disagreed_sample_ids"] if cell else []
+            ctx.ops.set_view(view=ctx.dataset.select(sids) if sids else ctx.dataset.limit(0))
+        elif mode == "screening_coverage":
+            lbl = str(ctx.params.get("x") or "")
+            num = lbl.split(" ", 1)[0]
+            if num in report["coverage_sample_ids"]:
+                sids = report["coverage_sample_ids"][num]
+                ctx.ops.set_view(view=ctx.dataset.select(sids) if sids else ctx.dataset.limit(0))
+
+    def render(self, ctx):
+        from multi_annotator_toolkit.screening import analyze_screening
+
+        panel = types.Object()
+        scr = analyze_screening(ctx.dataset)
+        mode = ctx.panel.state.view_mode or "screening_attrs"
+        if mode not in ("screening_attrs", "screening_overlap", "screening_coverage"):
+            mode = "screening_attrs"
+            ctx.panel.state.view_mode = mode
+
+        controls = panel.h_stack("controls", align_y="center", gap=2)
+        mode_dd = types.DropdownView()
+        mode_dd.add_choice("screening_attrs", label="Attribute Agreement (α)")
+        mode_dd.add_choice("screening_overlap", label="Screener Overlap Matrix")
+        mode_dd.add_choice("screening_coverage", label="Screener Coverage")
+        controls.enum(
+            "mode_selector",
+            ["screening_attrs", "screening_overlap", "screening_coverage"],
+            default=mode,
+            label="View",
+            view=mode_dd,
+            on_change=self.on_mode_change,
+        )
+
+        if mode == "screening_overlap":
+            attr_keys = ["__all__", *scr["attributes"].keys()]
+            scope = ctx.panel.state.screening_attr_scope
+            if scope not in attr_keys:
+                scope = "__all__"
+                ctx.panel.state.screening_attr_scope = scope
+            sa_dd = types.DropdownView()
+            sa_dd.add_choice("__all__", label="All Attributes")
+            for k in scr["attributes"].keys():
+                sa_dd.add_choice(k, label=k)
+            controls.enum(
+                "screening_attr_selector",
+                attr_keys,
+                default=scope,
+                label="Attribute",
+                view=sa_dd,
+                on_change=self.on_attr_change,
+            )
+
+        controls.btn("refresh_btn", label="Refresh / Reset", on_click=self.on_reset)
+
+        scr_summary = (
+            f"**Dataset:** `{scr['dataset']}` | "
+            f"**Screened:** `{scr['screened_images']}/{scr['total_images']}` | "
+            f"**Unscreened:** `{scr['unscreened_images']}` | "
+            f"**Disagreed:** `{scr['disagreed_images']}` | "
+            f"**Screeners:** `{', '.join(scr['entities'].keys()) or 'none'}`"
+        )
+
+        if mode == "screening_attrs":
+            panel.md(
+                f"{scr_summary}  \n*Click any attribute bar to filter the grid to images with disagreements on that attribute.*",
+                name="summary",
+            )
+            fig = build_screening_attributes_figure(scr["attributes"])
+            if fig is None:
+                panel.str(
+                    "scr_empty",
+                    view=types.Notice(
+                        label="No Quality Screening data yet",
+                        description="Complete a Quality Screening job in the Annotator UI first.",
+                    ),
+                )
+            else:
+                s_data, s_layout = fig
+                panel.plot(
+                    "screening_attrs_plot",
+                    data=s_data,
+                    layout=s_layout,
+                    config=PLOT_CONFIG,
+                    on_click=self.on_plot_click,
+                )
+        elif mode == "screening_overlap":
+            scope = ctx.panel.state.screening_attr_scope or "__all__"
+            panel.md(
+                f"{scr_summary}  \n*Click any off-diagonal cell to filter to images where those two screeners disagreed; click the diagonal to view all images screened by that user.*",
+                name="summary",
+            )
+            fig = build_screening_overlap_figure(scr, attr_scope=scope)
+            if fig is None:
+                panel.str(
+                    "scr_empty",
+                    view=types.Notice(
+                        label="No screener overlap data yet",
+                        description="Assign multiple screeners to overlapping images to inspect agreement.",
+                    ),
+                )
+            else:
+                s_data, s_layout = fig
+                panel.plot(
+                    "screening_overlap_plot",
+                    data=s_data,
+                    layout=s_layout,
+                    config=PLOT_CONFIG,
+                    on_click=self.on_plot_click,
+                )
+        else:
+            panel.md(
+                f"{scr_summary}  \n*Click any bar to filter the grid to unscreened, singleton, or multi-screened images.*",
+                name="summary",
+            )
+            fig = build_screening_coverage_figure(scr["coverage_sample_ids"])
+            if fig is None:
+                panel.str(
+                    "scr_empty",
+                    view=types.Notice(label="No samples in dataset"),
+                )
+            else:
+                s_data, s_layout = fig
+                panel.plot(
+                    "screening_coverage_plot",
+                    data=s_data,
+                    layout=s_layout,
+                    config=PLOT_CONFIG,
+                    on_click=self.on_plot_click,
+                )
+
+        return types.Property(
+            panel,
+            view=types.GridView(orientation="vertical", gap=2, width=100),
+        )
 
 
 def register(plugin):
     plugin.register(RegisterEntityField)
-    plugin.register(ScreeningDiagnostics)
+    plugin.register(ExportScreeningReport)
     plugin.register(RunPrincipledConfig)
     plugin.register(RunKaLOS)
     plugin.register(ExportKaLOSReport)
     plugin.register(KaLOSPanel)
+    plugin.register(ScreeningPanel)

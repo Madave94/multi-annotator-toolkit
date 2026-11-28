@@ -185,7 +185,7 @@ def import_coco(
             if "bbox" in task_tuple:
                 dets: list[fo.Detection] = []
                 for ann in entity_anns:
-                    if "bbox" not in ann or not ann["bbox"]:
+                    if ann.get("task") == "segm" or "bbox" not in ann or not ann["bbox"]:
                         continue
                     x, y, w, h = ann["bbox"]
                     cat_name = cat_id_to_name[int(ann["category_id"])]
@@ -217,7 +217,7 @@ def import_coco(
             if "segm" in task_tuple:
                 polys: list[fo.Polyline] = []
                 for ann in entity_anns:
-                    if "segmentation" not in ann or not ann["segmentation"]:
+                    if ann.get("task") == "bbox" or "segmentation" not in ann or not ann["segmentation"]:
                         continue
                     cat_name = cat_id_to_name[int(ann["category_id"])]
                     status = ann.get("status", default_status)
