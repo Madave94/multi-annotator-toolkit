@@ -166,6 +166,7 @@ def test_fiftyone_plugin_loads_cleanly():
         mat = next((p for p in plugins if p.name == "@madave94/multi_annotator_toolkit"), None)
         assert mat is not None
         assert set(mat.operators) == {
+            "register_entity_field",
             "run_principled_config",
             "run_kalos",
             "export_kalos_report",

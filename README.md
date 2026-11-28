@@ -14,7 +14,7 @@ To keep each step simple and avoid overlapping responsibilities, the toolkit spl
 
 - **Command Line** — Setting up projects (`project.yaml`), adding images or existing labels, and exporting datasets.
 - **FiftyOne App (Researcher / Admin)** — Pure exploration & diagnostics: browsing visually, tagging subsets natively, and measuring agreement with [KαLOS](https://github.com/Madave94/kalos).
-- **Annotator UI (Operators & Admin)** — All people and job operations (managing users, creating jobs from FiftyOne tags, tracking progress) plus distraction-free workspaces for image tagging, bounding boxes, polygons, and auto-label review.
+- **Annotator UI (Operators & Admin)** — All people and job operations (managing users, creating jobs from folder trees, FiftyOne tags, and quality screening attributes, tracking progress) plus distraction-free workspaces for quality screening, bounding boxes, polygons, and auto-label review.
 
 ## Supported Workflows
 

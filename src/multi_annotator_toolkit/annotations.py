@@ -11,7 +11,7 @@ from multi_annotator_toolkit.schema import (
     ASSIGNED_ENTITIES_FIELD,
     ENTITY_LIST_FIELD,
     ENTITY_SESSIONS_FIELD,
-    TAGGING_FIELD,
+    SCREENING_FIELD,
     EntityType,
     ensure_dataset_schema,
     ensure_entity_field,
@@ -255,18 +255,24 @@ def assign_entities(
     return count
 
 
-def set_sample_tagging(
+def set_sample_screening(
     dataset: fo.Dataset,
     sample_id: str,
-    tagging_values: dict,
+    entity_id: str,
+    screening_values: dict,
     tags: list[str] | None = None,
 ) -> None:
-    """Update structured image-level tagging metadata (and optional FiftyOne tags) on a sample."""
+    """Update per-entity quality screening attributes (and optional FiftyOne tags) on a sample."""
+    clean_eid = str(entity_id).strip()
+    if not clean_eid:
+        raise ValueError("entity_id must be a non-empty string.")
     ensure_dataset_schema(dataset)
     sample = dataset[sample_id]
-    current = dict(sample[TAGGING_FIELD] or {})
-    current.update(tagging_values)
-    sample[TAGGING_FIELD] = current
+    all_screening = {k: dict(v) for k, v in (sample[SCREENING_FIELD] or {}).items() if isinstance(v, dict)}
+    ent_screening = dict(all_screening.get(clean_eid) or {})
+    ent_screening.update(screening_values)
+    all_screening[clean_eid] = ent_screening
+    sample[SCREENING_FIELD] = all_screening
     if tags is not None:
         sample.tags = list(dict.fromkeys(tags))
     sample.save()

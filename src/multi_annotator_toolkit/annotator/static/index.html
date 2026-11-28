@@ -4,12 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Multi-Annotator Toolkit — Annotator UI</title>
+  <link rel="icon" href="/static/logo_circled.svg" type="image/svg+xml" />
+  <link rel="icon" href="/static/favicon-32x32.png" sizes="32x32" type="image/png" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <header id="topbar" class="topbar hidden">
     <div class="topbar-left">
-      <span class="brand">MAT Annotator</span>
+      <div class="brand-wrap">
+        <img src="/static/logo_circled.svg" alt="MAT logo" class="brand-logo" width="28" height="28" />
+        <span class="brand">MAT Annotator</span>
+      </div>
       <span id="dataset-badge" class="badge badge-muted"></span>
       <nav id="nav-tabs" class="nav-tabs">
         <button data-nav="jobs" class="nav-btn active">My Jobs</button>
@@ -26,7 +31,10 @@
     <!-- Login View -->
     <section id="view-login" class="center-view">
       <form id="login-form" class="card login-card">
-        <h1>MAT Annotator UI</h1>
+        <div class="login-brand">
+          <img src="/static/logo_circled.svg" alt="MAT logo" class="login-logo" width="40" height="40" />
+          <h1>MAT Annotator UI</h1>
+        </div>
         <p class="muted">Sign in with your assigned entity credentials.</p>
         <label>Username (entity_id)
           <input id="login-user" type="text" autocomplete="username" required />
@@ -46,11 +54,158 @@
         <button id="btn-refresh-jobs" class="btn btn-ghost">Refresh</button>
       </div>
       <div id="jobs-grid" class="jobs-grid"></div>
+
+      <div id="review-jobs-section" class="hidden" style="margin-top:28px;">
+        <div class="section-header">
+          <h2>Jobs to Review</h2>
+        </div>
+        <div id="review-jobs-grid" class="jobs-grid"></div>
+      </div>
     </section>
 
     <!-- Admin View -->
     <section id="view-admin" class="page-view hidden">
-      <div class="admin-grid">
+      <div class="admin-subnav">
+        <button type="button" class="admin-tab active" data-admin-tab="jobs">Jobs &amp; Progress</button>
+        <button type="button" class="admin-tab" data-admin-tab="sessions">Sessions</button>
+        <button type="button" class="admin-tab" data-admin-tab="users">Users</button>
+        <button type="button" class="admin-tab" data-admin-tab="schema">Project Schema</button>
+      </div>
+
+      <!-- Admin Tab: Jobs & Progress -->
+      <div id="admin-panel-jobs" class="admin-stack">
+        <div class="card" id="admin-job-form-card">
+          <div class="section-header" style="margin-bottom:12px;">
+            <h3 id="admin-job-form-title">Create Job</h3>
+            <button type="button" id="btn-cancel-edit-job" class="btn btn-ghost btn-sm hidden">Cancel Edit</button>
+          </div>
+          <form id="admin-create-job" class="stack-form">
+            <div class="form-row">
+              <input id="new-job-name" type="text" placeholder="Job name" required />
+              <select id="new-job-task">
+                <option value="screening">Quality Screening</option>
+                <option value="bbox">Bounding Boxes (bbox)</option>
+                <option value="segm">Polygons (segm)</option>
+              </select>
+              <select id="new-job-session" title="Optional annotation session (manage in Sessions tab)">
+                <option value="">No session (default)</option>
+              </select>
+            </div>
+
+            <div class="filter-section">
+              <div class="filter-section-head">
+                <strong>Sample Selection (Folder Tree, FiftyOne Tags &amp; Quality Screening)</strong>
+                <button type="button" id="btn-reset-job-filters" class="btn btn-ghost btn-sm">Reset Filters</button>
+              </div>
+              <div class="tree-box">
+                <div class="tree-toolbar">
+                  <span class="muted">Folder &amp; Image Hierarchy</span>
+                  <div class="tree-actions">
+                    <button type="button" id="btn-tree-select-all" class="btn btn-ghost btn-sm">Select All</button>
+                    <button type="button" id="btn-tree-clear" class="btn btn-ghost btn-sm">Clear</button>
+                    <button type="button" id="btn-tree-expand" class="btn btn-ghost btn-sm">Expand All</button>
+                    <button type="button" id="btn-tree-collapse" class="btn btn-ghost btn-sm">Collapse All</button>
+                  </div>
+                </div>
+                <div id="job-folder-tree" class="folder-tree"></div>
+              </div>
+              <details id="job-advanced-filters" class="advanced-filters">
+                <summary class="advanced-filters-summary">
+                  Advanced Filters <span class="muted">(Coverage Count, FiftyOne Sample Tags &amp; Quality Screening)</span>
+                  <span id="job-filter-override-badge" class="badge badge-warn hidden" title="Selection was manually adjusted in the folder tree — changing a filter will overwrite manual ticks (except 🔒 locked images).">Manual override</span>
+                </summary>
+                <div class="advanced-filters-body">
+                  <div class="filter-subgroup">
+                    <div class="filter-subgroup-title">Coverage Count <span class="muted">(filter unscreened or under-annotated images)</span></div>
+                    <div class="form-row">
+                      <div class="field-col">
+                        <span>Screened by (entities)</span>
+                        <div class="num-range-row">
+                          <input id="jf-min-screeners" type="number" min="0" step="1" placeholder="Min" />
+                          <input id="jf-max-screeners" type="number" min="0" step="1" placeholder="Max (0 = unscreened)" />
+                        </div>
+                      </div>
+                      <div class="field-col">
+                        <span>Annotated by (entities)</span>
+                        <div class="num-range-row">
+                          <input id="jf-min-annotators" type="number" min="0" step="1" placeholder="Min" />
+                          <input id="jf-max-annotators" type="number" min="0" step="1" placeholder="Max (0 = unannotated)" />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="filter-subgroup">
+                    <div class="filter-subgroup-title">FiftyOne Sample Tags <span class="muted">(added in FiftyOne App)</span></div>
+                    <select id="new-job-tag"></select>
+                  </div>
+                  <div class="filter-subgroup">
+                    <div class="filter-subgroup-head">
+                      <div class="filter-subgroup-title">Quality Screening Attributes <span class="muted">(multi-entity consensus)</span></div>
+                      <select id="new-job-screening-consensus" class="toolbar-select" title="Consensus threshold across screening entities">
+                        <option value="majority">Majority (≥ 50%)</option>
+                        <option value="minority">Minority (≥ 1/3)</option>
+                        <option value="full">Full consensus (100%)</option>
+                      </select>
+                    </div>
+                    <div id="new-job-screening-filters" class="screening-filter-grid"></div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <div id="job-preview-box" class="preview-box">
+              <div class="preview-header">
+                <strong>Selected Images Preview</strong>
+                <span id="job-preview-count" class="badge">Loading...</span>
+              </div>
+              <div id="job-preview-grid" class="preview-grid"></div>
+            </div>
+
+            <div>
+              <div class="muted" style="margin-bottom:6px;">Assign users:</div>
+              <div id="new-job-users" class="choice-row"></div>
+            </div>
+            <div>
+              <div class="muted" style="margin-bottom:6px;">Assign reviewers (optional):</div>
+              <div id="new-job-reviewers" class="choice-row"></div>
+            </div>
+            <div id="new-job-models-wrap" class="hidden">
+              <div class="muted" style="margin-bottom:6px;">Available Auto-Label Models (optional — registered in FiftyOne):</div>
+              <div id="new-job-models" class="choice-row"></div>
+            </div>
+            <div>
+              <button type="submit" id="btn-create-job" class="btn btn-primary">Create Job</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h3>Active Jobs &amp; Progress</h3>
+          <div id="admin-jobs-list" class="table-wrap"></div>
+        </div>
+      </div>
+
+      <!-- Admin Tab: Sessions -->
+      <div id="admin-panel-sessions" class="admin-stack hidden">
+        <div class="card">
+          <h3>Annotation Sessions</h3>
+          <p class="muted" style="margin-top:0;">Define named sessions for multi-round or intra-annotator reliability studies (e.g. baseline vs. post-training).</p>
+          <form id="admin-create-session" class="stack-form">
+            <div class="form-row">
+              <input id="new-session-id" type="text" placeholder="session_id (e.g. s1, round_2)" required />
+              <input id="new-session-name" type="text" placeholder="Display name (e.g. Baseline Round)" />
+            </div>
+            <input id="new-session-desc" type="text" placeholder="Description (optional)" />
+            <div>
+              <button type="submit" class="btn btn-primary">Create Session</button>
+            </div>
+          </form>
+          <div id="admin-sessions-list" class="table-wrap" style="margin-top:14px;"></div>
+        </div>
+      </div>
+
+      <!-- Admin Tab: Users -->
+      <div id="admin-panel-users" class="admin-stack hidden">
         <div class="card">
           <h3>Users</h3>
           <form id="admin-create-user" class="inline-form">
@@ -64,32 +219,11 @@
           </form>
           <div id="admin-users-list" class="table-wrap"></div>
         </div>
+      </div>
 
+      <!-- Admin Tab: Project Schema -->
+      <div id="admin-panel-schema" class="admin-stack hidden">
         <div class="card">
-          <h3>Jobs &amp; Progress</h3>
-          <form id="admin-create-job" class="stack-form">
-            <div class="form-row">
-              <input id="new-job-name" type="text" placeholder="Job name" required />
-              <select id="new-job-task">
-                <option value="tagging">tagging</option>
-                <option value="bbox">bbox</option>
-                <option value="segm">segm</option>
-              </select>
-            </div>
-            <div class="form-row">
-              <select id="new-job-tag" title="Sample subset (FiftyOne tag)"></select>
-              <input id="new-job-session" type="text" placeholder="session_id (optional)" />
-            </div>
-            <div>
-              <div class="muted" style="margin-bottom:6px;">Assign users:</div>
-              <div id="new-job-users" class="choice-row"></div>
-            </div>
-            <button type="submit" class="btn btn-primary">Create Job</button>
-          </form>
-          <div id="admin-jobs-list" class="table-wrap"></div>
-        </div>
-
-        <div class="card full-span">
           <div class="section-header">
             <h3>Active Project Schema (Read-Only)</h3>
             <span class="muted">Edit <code>project.yaml</code> and run <code>uv run mat-config --config project.yaml</code> to update.</span>
@@ -101,35 +235,55 @@
 
     <!-- Workspace View (Tagging OR BBox OR Polygon) -->
     <section id="view-workspace" class="workspace hidden">
-      <aside class="gallery-pane">
+      <aside id="gallery-pane" class="gallery-pane">
         <div class="gallery-header">
-          <button id="btn-back-jobs" class="btn btn-ghost btn-sm">← Jobs</button>
-          <span id="ws-job-title" class="ws-title"></span>
+          <button id="btn-back-jobs" class="btn btn-ghost btn-sm pane-content">← Jobs</button>
+          <span id="ws-job-title" class="ws-title pane-content"></span>
+          <button id="btn-toggle-left" class="btn btn-ghost btn-sm pane-toggle-btn" title="Collapse/expand overview panel">«</button>
         </div>
-        <div class="filter-bar">
+        <div class="filter-bar pane-content">
           <button data-filter="all" class="pill active">All</button>
           <button data-filter="pending" class="pill">Pending</button>
           <button data-filter="done" class="pill">Done</button>
         </div>
-        <div id="gallery-list" class="gallery-list"></div>
+        <div id="gallery-list" class="gallery-list pane-content"></div>
       </aside>
 
       <div class="stage-pane">
-        <div id="class-bar" class="class-bar hidden"></div>
+        <div id="ws-review-banner" class="review-banner hidden"></div>
         <div class="canvas-wrap" id="canvas-wrap">
           <canvas id="ann-canvas"></canvas>
-          <img id="tagging-img" class="tagging-img hidden" alt="Sample" />
           <div id="review-popover" class="popover hidden"></div>
         </div>
         <div class="toolbar">
           <div class="toolbar-left">
             <span id="ws-sample-name" class="muted"></span>
             <span id="ws-save-status" class="save-status"></span>
+            <div id="ws-meta-bar" class="ws-meta-bar hidden">
+              <div id="ws-legend" class="legend">
+                <span class="legend-item"><span class="legend-swatch" style="background:#22c55e"></span>Human</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:#14b8a6"></span>Accepted</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:#f97316"></span>Edited</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:#ef4444"></span>Unverified</span>
+              </div>
+              <div id="ws-hint" class="ws-hint"></div>
+            </div>
           </div>
           <div class="toolbar-right" id="ws-toolbar-actions">
-            <button id="btn-zoom-out" class="btn btn-ghost btn-sm">−</button>
-            <button id="btn-zoom-reset" class="btn btn-ghost btn-sm">1.0×</button>
-            <button id="btn-zoom-in" class="btn btn-ghost btn-sm">+</button>
+            <select id="ws-active-class" class="toolbar-select hidden" title="Active class for new annotations"></select>
+            <div id="ws-mode-toggle" class="mode-toggle hidden" title="Toggle Annotate / Inspect mode (shortcut: I)">
+              <button type="button" class="mode-btn active" data-mode="annotate">Annotate</button>
+              <button type="button" class="mode-btn" data-mode="inspect">Inspect (I)</button>
+            </div>
+            <div id="ws-autolabel-wrap" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+              <select id="ws-autolabel-model" class="toolbar-select" title="Choose auto-label model"></select>
+              <button id="btn-load-autolabels" class="btn btn-primary btn-sm" title="Load model predictions as unverified auto-labels">Load Auto-Labels</button>
+            </div>
+            <button id="btn-undo" class="btn btn-ghost btn-sm hidden" title="Undo last change (Ctrl+Z)" disabled>↶ Undo</button>
+            <button id="btn-delete-unverified" class="btn btn-danger btn-sm hidden">Delete All Unverified</button>
+            <button id="btn-zoom-out" class="btn btn-ghost btn-sm" title="Zoom out">−</button>
+            <button id="btn-zoom-reset" class="btn btn-ghost btn-sm" title="Reset zoom">1.0×</button>
+            <button id="btn-zoom-in" class="btn btn-ghost btn-sm" title="Zoom in">+</button>
             <button id="btn-finish-poly" class="btn btn-secondary btn-sm hidden">Finish Polygon</button>
             <button id="btn-delete-selected" class="btn btn-danger btn-sm hidden">Delete Selected</button>
             <button id="btn-complete" class="btn btn-success btn-sm">Mark Complete &amp; Next (Enter)</button>
@@ -137,10 +291,40 @@
         </div>
       </div>
 
-      <aside id="tagging-pane" class="tagging-pane hidden">
-        <h3>Image Tagging</h3>
-        <div id="tagging-fields" class="tagging-fields"></div>
-        <button id="btn-tagging-save" class="btn btn-success full-width">Save &amp; Next (Enter)</button>
+      <aside id="instances-pane" class="instances-pane hidden">
+        <div class="instances-header">
+          <button id="btn-toggle-right" class="btn btn-ghost btn-sm pane-toggle-btn" title="Collapse/expand instances panel">»</button>
+          <span id="ws-instances-title" class="ws-title pane-content">Instances (0)</span>
+        </div>
+        <div id="instances-list" class="instances-list pane-content"></div>
+      </aside>
+
+      <aside id="review-pane" class="review-pane hidden">
+        <div class="instances-header">
+          <strong id="review-pane-title" class="ws-title">Review</strong>
+        </div>
+        <div class="review-body">
+          <div class="review-section">
+            <div class="review-section-title">Image Feedback</div>
+            <div id="review-image-chips" class="choice-row"></div>
+            <textarea id="review-image-comment" rows="2" placeholder="Optional image-level comment..."></textarea>
+            <div class="form-row">
+              <button type="button" id="btn-review-approve" class="btn btn-success btn-sm">Approve ✓</button>
+              <button type="button" id="btn-review-reject" class="btn btn-danger btn-sm">Reject (Rework)</button>
+            </div>
+          </div>
+          <div id="review-screening-readonly" class="review-section hidden"></div>
+          <div id="review-instances-section" class="review-section">
+            <div class="review-section-title">Flag Instance Issues <span class="muted">(optional)</span></div>
+            <div id="review-instances-list" class="instances-list" style="padding:0;"></div>
+          </div>
+        </div>
+      </aside>
+
+      <aside id="screening-pane" class="screening-pane hidden">
+        <h3>Quality Screening</h3>
+        <div id="screening-fields" class="screening-fields"></div>
+        <button id="btn-screening-save" class="btn btn-success full-width">Save &amp; Next (Enter)</button>
       </aside>
     </section>
   </main>

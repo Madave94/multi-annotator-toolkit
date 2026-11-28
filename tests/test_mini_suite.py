@@ -15,7 +15,7 @@ from multi_annotator_toolkit.kalos_adapter import (
 def test_mini_suite_principled_config_and_kalos_all_views(
     mini_dataset, mat_plugin, make_operator_ctx, tmp_path
 ):
-    assert len(mini_dataset) == 6
+    assert len(mini_dataset) == 10
 
     # 1. Principled Configuration on both bbox and segm (including centroid on segm!)
     pc_op = mat_plugin.RunPrincipledConfig()

@@ -18,12 +18,12 @@ from multi_annotator_toolkit.annotations import (
     mark_entity_completed,
     set_sample_detections,
     set_sample_polylines,
-    set_sample_tagging,
+    set_sample_screening,
 )
 from multi_annotator_toolkit.jobs import (
-    DEFAULT_TAGGING_SCHEMA,
+    DEFAULT_SCREENING_SCHEMA,
     create_job,
-    set_tagging_schema,
+    set_screening_schema,
 )
 from multi_annotator_toolkit.schema import (
     ENTITY_LIST_FIELD,
@@ -190,29 +190,36 @@ def build_mini_dataset(
     persistent: bool = False,
     reset: bool = True,
 ) -> fo.Dataset:
-    """Create a 6-image synthetic multi-entity dataset with alvin, simon, theodore, and model_yolo."""
+    """Create a 10-image synthetic multi-entity dataset (6 annotated in train/ + 4 in test/)."""
     if reset and fo.dataset_exists(name):
         fo.delete_dataset(name)
 
     dataset = get_or_create_dataset(name, persistent=persistent)
     img_root = Path(images_dir).resolve()
 
-    # Ground scenes (class, normalized [x, y, w, h])
+    # Ground scenes: (relative path, shapes, per-entity screening map, native FiftyOne tags)
     scenes = [
-        ("scene_01.png", [("crack", [0.10, 0.15, 0.30, 0.25]), ("spalling", [0.55, 0.45, 0.30, 0.35])], {"blurry": False, "gsd": 1.1, "usable": True}),
-        ("scene_02.png", [("spalling", [0.20, 0.20, 0.35, 0.30]), ("crack", [0.65, 0.55, 0.22, 0.25])], {"blurry": False, "gsd": 1.4, "usable": True}),
-        ("scene_03.png", [("rebar", [0.15, 0.30, 0.40, 0.25]), ("rebar", [0.60, 0.20, 0.25, 0.30])], {"blurry": True, "gsd": 2.3, "usable": True}),
-        ("scene_04.png", [("crack", [0.10, 0.10, 0.25, 0.25]), ("spalling", [0.42, 0.35, 0.25, 0.28]), ("rebar", [0.72, 0.60, 0.20, 0.25])], {"blurry": False, "gsd": 0.9, "usable": True}),
-        ("scene_05.png", [("crack", [0.25, 0.25, 0.40, 0.40])], {"blurry": False, "gsd": 1.2, "usable": True}),
-        ("scene_06_empty.png", [], {"blurry": False, "gsd": 1.0, "usable": True}),
+        ("train/scene_01.png", [("crack", [0.10, 0.15, 0.30, 0.25]), ("spalling", [0.55, 0.45, 0.30, 0.35])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.1, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}}, ["split:train"]),
+        ("train/scene_02.png", [("spalling", [0.20, 0.20, 0.35, 0.30]), ("crack", [0.65, 0.55, 0.22, 0.25])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.4, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.5, "usable": True}}, ["split:train"]),
+        ("train/scene_03.png", [("rebar", [0.15, 0.30, 0.40, 0.25]), ("rebar", [0.60, 0.20, 0.25, 0.30])], {"alvin": {"blurry": True, "quality": "acceptable", "gsd": 2.3, "usable": True}, "simon": {"blurry": True, "quality": "poor", "gsd": 2.4, "usable": False}}, ["split:train"]),
+        ("train/scene_04.png", [("crack", [0.10, 0.10, 0.25, 0.25]), ("spalling", [0.42, 0.35, 0.25, 0.28]), ("rebar", [0.72, 0.60, 0.20, 0.25])], {"alvin": {"blurry": False, "quality": "good", "gsd": 0.9, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 0.9, "usable": True}}, ["split:train"]),
+        ("train/scene_05.png", [("crack", [0.25, 0.25, 0.40, 0.40])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.2, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.2, "usable": True}}, ["split:train"]),
+        ("train/scene_06_empty.png", [], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}, "simon": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}}, ["split:train"]),
+        # test_01 & test_02 have 1 screener (alvin); test_03 & test_04 are unscreened (0 screeners)
+        ("test/test_01.png", [("crack", [0.15, 0.20, 0.32, 0.25]), ("spalling", [0.58, 0.42, 0.28, 0.30])], {"alvin": {"blurry": False, "quality": "good", "gsd": 1.0, "usable": True}}, ["split:test"]),
+        ("test/test_02.png", [("rebar", [0.22, 0.28, 0.45, 0.30])], {"alvin": {"blurry": False, "quality": "acceptable", "gsd": 1.8, "usable": True}}, ["split:test"]),
+        ("test/test_03.png", [("spalling", [0.18, 0.18, 0.30, 0.32]), ("crack", [0.60, 0.50, 0.26, 0.28])], {}, ["split:test"]),
+        ("test/test_04.png", [("rebar", [0.30, 0.30, 0.35, 0.30])], {}, ["split:test"]),
     ]
 
     sample_ids: list[str] = []
-    for fname, shapes, tagging in scenes:
-        img_path = _draw_scene(img_root / fname, shapes, blurry=bool(tagging.get("blurry", False)))
-        sample = fo.Sample(filepath=str(img_path))
+    for fname, shapes, screening_by_entity, sample_tags in scenes:
+        is_blurry = any(bool(v.get("blurry", False)) for v in screening_by_entity.values()) or fname.endswith("test_04.png")
+        img_path = _draw_scene(img_root / fname, shapes, blurry=is_blurry)
+        sample = fo.Sample(filepath=str(img_path), tags=list(sample_tags))
         dataset.add_sample(sample)
-        set_sample_tagging(dataset, sample.id, tagging, tags=["tagging:usable"])
+        for eid, s_vals in screening_by_entity.items():
+            set_sample_screening(dataset, sample.id, eid, s_vals)
         sample_ids.append(sample.id)
 
     # Scene 1: high agreement across alvin, simon, theodore + auto_accepted model_yolo
@@ -292,16 +299,46 @@ def build_mini_dataset(
     for eid in ("alvin", "simon", "theodore"):
         _add_entity_labels(dataset, s6, eid, [])
 
+    # Unregistered native FiftyOne model predictions on the 4 test/ images
+    # (simulate dataset.apply_model(...) so you can test 'MAT: Register Entity Field' in FiftyOne)
+    test_preds = [
+        (sample_ids[6], [("crack", [0.16, 0.21, 0.30, 0.24], 0.91), ("spalling", [0.57, 0.43, 0.29, 0.29], 0.84)]),
+        (sample_ids[7], [("rebar", [0.23, 0.27, 0.43, 0.31], 0.78)]),
+        (sample_ids[8], [("spalling", [0.19, 0.17, 0.29, 0.31], 0.86), ("crack", [0.61, 0.49, 0.25, 0.27], 0.72)]),
+        (sample_ids[9], [("rebar", [0.29, 0.31, 0.36, 0.29], 0.65)]),
+    ]
+    for sid, preds in test_preds:
+        s = dataset[sid]
+        s["rtdetr_preds"] = fo.Detections(
+            detections=[
+                fo.Detection(label=lbl, bounding_box=box, confidence=conf)
+                for lbl, box, conf in preds
+            ]
+        )
+        s["sam_preds"] = fo.Polylines(
+            polylines=[
+                fo.Polyline(
+                    label=lbl,
+                    points=_box_to_poly(box),
+                    closed=True,
+                    filled=True,
+                    confidence=conf,
+                )
+                for lbl, box, conf in preds
+            ]
+        )
+        s.save()
+
     # Assign pending entity `dave` to the first 2 samples (not yet completed)
     assign_entities(dataset.select(sample_ids[:2]), ["dave"], job_tag="job:review_batch")
 
     dataset.default_classes = ["crack", "rebar", "spalling"]
-    set_tagging_schema(dataset, DEFAULT_TAGGING_SCHEMA)
+    set_screening_schema(dataset, DEFAULT_SCREENING_SCHEMA)
     create_job(
         dataset,
-        job_id="demo_tagging",
-        name="Concrete Image Tagging",
-        task_type="tagging",
+        job_id="demo_screening",
+        name="Concrete Quality Screening",
+        task_type="screening",
         entity_ids=["alvin", "dave"],
     )
     create_job(
@@ -310,6 +347,8 @@ def build_mini_dataset(
         name="Defect Bounding Boxes",
         task_type="bbox",
         entity_ids=["alvin", "simon", "theodore", "dave"],
+        reviewer_ids=["admin"],
+        autolabel_models=["model_yolo"],
         classes=["crack", "rebar", "spalling"],
     )
     create_job(
@@ -318,6 +357,8 @@ def build_mini_dataset(
         name="Defect Polygons",
         task_type="segm",
         entity_ids=["alvin", "simon", "theodore", "dave"],
+        reviewer_ids=["admin"],
+        autolabel_models=["model_yolo"],
         classes=["crack", "rebar", "spalling"],
     )
     dataset.save()

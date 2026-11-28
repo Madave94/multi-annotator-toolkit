@@ -1,13 +1,14 @@
 name: "@madave94/multi_annotator_toolkit"
 type: plugin
 author: David Tschirschwitz
-version: 0.6.0
+version: 0.6.2
 url: https://github.com/Madave94/multi-annotator-toolkit
 license: Apache 2.0
 description: Multi-Annotator Toolkit — KαLOS consensus diagnostics on FiftyOne.
 fiftyone:
   version: ">=1.22.0"
 operators:
+  - register_entity_field
   - run_principled_config
   - run_kalos
   - export_kalos_report

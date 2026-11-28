@@ -1,62 +1,122 @@
 /**
- * Modular HTML5 Canvas for single-task BBox OR Polygon annotation with
- * zoom/pan, nearest-neighbor pixel rendering, and auto_unverified review popover.
+ * Modular HTML5 Canvas for single-task BBox OR Polygon annotation.
+ * Uses detvision_pipeline's cursor-pivoted nearest-neighbor zoom/pan,
+ * polygon vertex/edge editing ergonomics, click/suppressNextClick handling,
+ * and unified review/delete popover.
  */
 
-const STATUS_COLORS = {
-  human: "#22c55e",
-  auto_accepted: "#14b8a6",
-  auto_edited: "#f97316",
-  auto_unverified: "#ef4444",
+const STATUS_STYLES = {
+  human:           { stroke: "#22c55e", fill: "rgba(34, 197, 94, 0.28)",  dashed: false, label: "Human" },
+  auto_accepted:   { stroke: "#14b8a6", fill: "rgba(20, 184, 166, 0.28)", dashed: false, label: "Accepted" },
+  auto_edited:     { stroke: "#f97316", fill: "rgba(249, 115, 22, 0.28)", dashed: false, label: "Edited" },
+  auto_unverified: { stroke: "#ef4444", fill: "rgba(239, 68, 68, 0.28)",  dashed: true,  label: "Unverified" },
 };
 
+const MIN_ZOOM = 1.0;
+const MAX_ZOOM = 25.0;
+
 export class AnnotationCanvas {
-  constructor(canvasEl, popoverEl, { onChange, onSelectChange }) {
+  constructor(canvasEl, popoverEl, { onChange, onSelectChange, onZoomChange, onMessage, onHistoryChange } = {}) {
     this.canvas = canvasEl;
     this.ctx = canvasEl.getContext("2d");
     this.popover = popoverEl;
     this.onChange = onChange;
     this.onSelectChange = onSelectChange;
+    this.onZoomChange = onZoomChange;
+    this.onMessage = onMessage;
+    this.onHistoryChange = onHistoryChange;
 
     this.taskType = "bbox"; // "bbox" | "segm"
+    this.mode = "annotate"; // "annotate" | "inspect"
+    this.readOnly = false;
+    this.classes = ["object"];
     this.activeClass = "object";
     this.items = [];
+    this.history = [];
     this.selectedIdx = null;
-    this.activePoly = []; // points [[x, y], ...] while drawing polygon
+    this.reviewingIdx = null;
 
+    // Polygon drawing & editing state
+    this.activePoly = [];
+    this.hoverPoint = null;
+    this.draggingVertex = null; // { itemIdx, ptIdx }
+    this.hoveredVertex = null;  // { itemIdx, ptIdx }
+    this.hoveredEdge = null;    // { itemIdx, insertIdx, point: [nx, ny] }
+
+    // BBox drawing state
+    this.dragBoxStart = null;
+    this.dragBoxCur = null;
+
+    // Viewport state (nearest-neighbor cursor-pivoted zoom & pan)
     this.img = null;
     this.zoom = 1.0;
+    this.fitScale = 1.0;
     this.panX = 0;
     this.panY = 0;
-
     this.spaceDown = false;
     this.isPanning = false;
     this.panStart = null;
-    this.dragBoxStart = null;
-    this.dragBoxCur = null;
-    this.dragVertex = null; // { itemIdx, ptIdx }
+    this.panOrigin = null;
+    this.suppressNextClick = false;
 
     this._bindEvents();
   }
 
-  setTask(taskType, activeClass) {
+  setTask(taskType, activeClass, classes = null) {
     this.taskType = taskType;
-    this.activeClass = activeClass || "object";
-    this.activePoly = [];
-    this.selectedIdx = null;
+    if (Array.isArray(classes) && classes.length) {
+      this.classes = classes.slice();
+    }
+    this.activeClass = activeClass || this.classes[0] || "object";
+    this._resetInteractionState();
     this.hidePopover();
+  }
+
+  setReadOnly(flag) {
+    this.readOnly = Boolean(flag);
+    if (this.readOnly) {
+      this.setMode("inspect");
+      this.hidePopover();
+    }
+  }
+
+  setMode(mode) {
+    this.mode = mode === "inspect" ? "inspect" : "annotate";
+    this.activePoly = [];
+    this.hoverPoint = null;
+    this.draggingVertex = null;
+    this.hoveredVertex = null;
+    this.hoveredEdge = null;
+    this.dragBoxStart = null;
+    this.dragBoxCur = null;
+    this.canvas.style.cursor = this.mode === "inspect" ? "grab" : "crosshair";
+    this.draw();
   }
 
   setActiveClass(cls) {
     this.activeClass = cls;
   }
 
+  _resetInteractionState() {
+    this.activePoly = [];
+    this.hoverPoint = null;
+    this.draggingVertex = null;
+    this.hoveredVertex = null;
+    this.hoveredEdge = null;
+    this.dragBoxStart = null;
+    this.dragBoxCur = null;
+    this.selectedIdx = null;
+    this.reviewingIdx = null;
+    this.suppressNextClick = false;
+  }
+
   load(imgSrc, items) {
     this.items = JSON.parse(JSON.stringify(items || []));
-    this.selectedIdx = null;
-    this.activePoly = [];
+    this.history = [];
+    this._resetInteractionState();
     this.hidePopover();
     this.onSelectChange?.(null);
+    this.onHistoryChange?.(0);
 
     const img = new Image();
     img.onload = () => {
@@ -66,53 +126,167 @@ export class AnnotationCanvas {
     img.src = imgSrc;
   }
 
-  resetView() {
-    this.zoom = 1.0;
-    this.panX = 0;
-    this.panY = 0;
-    this.resizeAndDraw();
+  _pushHistory() {
+    this.history.push(JSON.parse(JSON.stringify(this.items)));
+    if (this.history.length > 30) this.history.shift();
+    this.onHistoryChange?.(this.history.length);
   }
 
-  zoomBy(factor) {
-    this.zoom = Math.max(1.0, Math.min(25.0, this.zoom * factor));
+  undo() {
+    if (this.taskType === "segm" && this.activePoly.length > 0) {
+      this.activePoly.pop();
+      if (this.activePoly.length === 0) this.hoverPoint = null;
+      this.draw();
+      return true;
+    }
+    if (!this.history.length) return false;
+    this.items = this.history.pop();
+    this.selectedIdx = null;
+    this.hidePopover();
+    this.onSelectChange?.(null);
+    this.onHistoryChange?.(this.history.length);
+    this.onChange?.(this.items);
+    this.draw();
+    return true;
+  }
+
+  _syncCanvasSize() {
+    const rect = this.canvas.parentElement.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      this.canvas.width = Math.round(rect.width);
+      this.canvas.height = Math.round(rect.height);
+    }
+  }
+
+  _currentScale() {
+    return this.fitScale * this.zoom;
+  }
+
+  resetView() {
+    if (!this.img) return;
+    this._syncCanvasSize();
+    this.fitScale = Math.min(
+      this.canvas.width / this.img.naturalWidth,
+      this.canvas.height / this.img.naturalHeight
+    );
+    this.zoom = 1.0;
+    this.panX = (this.canvas.width - this.img.naturalWidth * this.fitScale) / 2;
+    this.panY = (this.canvas.height - this.img.naturalHeight * this.fitScale) / 2;
+    this.onZoomChange?.(this.zoom);
+    this.draw();
+  }
+
+  handleResize() {
+    if (!this.img || this.canvas.classList.contains("hidden")) return;
+    if (this.zoom <= 1.001) {
+      this.resetView();
+    } else {
+      this._syncCanvasSize();
+      this.draw();
+    }
+  }
+
+  selectItem(idx) {
+    if (idx === null || idx < 0 || idx >= this.items.length) {
+      this.selectedIdx = null;
+    } else {
+      this.selectedIdx = idx;
+    }
+    this.hidePopover();
+    this.onSelectChange?.(this.selectedIdx);
+    this.draw();
+  }
+
+  setItemClass(idx, newLabel) {
+    const it = this.items[idx];
+    if (!it || it.label === newLabel) return;
+    this._pushHistory();
+    it.label = newLabel;
+    this._markEditedIfAuto(idx);
+    this.onChange?.(this.items);
+    this.draw();
+  }
+
+  acceptItem(idx) {
+    const it = this.items[idx];
+    if (!it || it.status !== "auto_unverified") return;
+    this._pushHistory();
+    it.status = "auto_accepted";
+    this.hidePopover();
+    this.onChange?.(this.items);
+    this.draw();
+  }
+
+  deleteItem(idx) {
+    if (idx === null || idx < 0 || idx >= this.items.length) return;
+    this._pushHistory();
+    this.items.splice(idx, 1);
+    if (this.selectedIdx === idx) this.selectedIdx = null;
+    else if (this.selectedIdx !== null && this.selectedIdx > idx) this.selectedIdx -= 1;
+    this.hidePopover();
+    this.onSelectChange?.(this.selectedIdx);
+    this.onChange?.(this.items);
+    this.draw();
+  }
+
+  setZoomAt(newZoom, pivotX, pivotY) {
+    if (!this.img) return this.zoom;
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, newZoom));
+    const oldScale = this._currentScale();
+    const imgX = (pivotX - this.panX) / oldScale;
+    const imgY = (pivotY - this.panY) / oldScale;
+    this.zoom = clamped;
+    const newScale = this._currentScale();
+    this.panX = pivotX - imgX * newScale;
+    this.panY = pivotY - imgY * newScale;
+    this.onZoomChange?.(this.zoom);
     this.draw();
     return this.zoom;
   }
 
-  resizeAndDraw() {
-    const rect = this.canvas.parentElement.getBoundingClientRect();
-    this.canvas.width = Math.max(1, Math.floor(rect.width));
-    this.canvas.height = Math.max(1, Math.floor(rect.height));
-    this.draw();
+  zoomBy(factor) {
+    return this.setZoomAt(
+      this.zoom * factor,
+      this.canvas.width / 2,
+      this.canvas.height / 2
+    );
   }
 
-  _imageRect() {
-    if (!this.img) return { x: 0, y: 0, w: 1, h: 1 };
-    const cw = this.canvas.width;
-    const ch = this.canvas.height;
-    const scale = Math.min(cw / this.img.width, ch / this.img.height) * this.zoom;
-    const w = this.img.width * scale;
-    const h = this.img.height * scale;
-    const x = (cw - w) / 2 + this.panX;
-    const y = (ch - h) / 2 + this.panY;
-    return { x, y, w, h };
-  }
-
-  _screenToNorm(sx, sy) {
-    const r = this._imageRect();
-    return [
-      Math.max(0, Math.min(1, (sx - r.x) / r.w)),
-      Math.max(0, Math.min(1, (sy - r.y) / r.h)),
-    ];
+  _getCanvasPoint(evt) {
+    const rect = this.canvas.getBoundingClientRect();
+    return [evt.clientX - rect.left, evt.clientY - rect.top];
   }
 
   _normToScreen(nx, ny) {
-    const r = this._imageRect();
-    return [r.x + nx * r.w, r.y + ny * r.h];
+    const s = this._currentScale();
+    return [
+      this.panX + nx * this.img.naturalWidth * s,
+      this.panY + ny * this.img.naturalHeight * s,
+    ];
+  }
+
+  _screenToNorm(cx, cy) {
+    const s = this._currentScale();
+    const nx = (cx - this.panX) / (this.img.naturalWidth * s);
+    const ny = (cy - this.panY) / (this.img.naturalHeight * s);
+    return [Math.min(1, Math.max(0, nx)), Math.min(1, Math.max(0, ny))];
+  }
+
+  _markEditedIfAuto(idx) {
+    const it = this.items[idx];
+    if (it && it.status === "auto_accepted") {
+      it.status = "auto_edited";
+    }
   }
 
   finishPolygon() {
-    if (this.taskType !== "segm" || this.activePoly.length < 3) return false;
+    if (this.taskType !== "segm" || this.activePoly.length < 3) {
+      if (this.taskType === "segm" && this.activePoly.length > 0) {
+        this.onMessage?.("Place at least 3 points to form a polygon.");
+      }
+      return false;
+    }
+    this._pushHistory();
     this.items.push({
       label: this.activeClass,
       points: [this.activePoly.slice()],
@@ -121,6 +295,7 @@ export class AnnotationCanvas {
       confidence: null,
     });
     this.activePoly = [];
+    this.hoverPoint = null;
     this.selectedIdx = this.items.length - 1;
     this.onSelectChange?.(this.selectedIdx);
     this.onChange?.(this.items);
@@ -129,8 +304,10 @@ export class AnnotationCanvas {
   }
 
   deleteSelected() {
-    if (this.selectedIdx === null) return;
-    this.items.splice(this.selectedIdx, 1);
+    const idx = this.reviewingIdx !== null ? this.reviewingIdx : this.selectedIdx;
+    if (idx === null || idx < 0 || idx >= this.items.length) return;
+    this._pushHistory();
+    this.items.splice(idx, 1);
     this.selectedIdx = null;
     this.hidePopover();
     this.onSelectChange?.(null);
@@ -138,196 +315,347 @@ export class AnnotationCanvas {
     this.draw();
   }
 
+  deleteAllUnverified() {
+    const hasUnverified = this.items.some((it) => it.status === "auto_unverified");
+    if (!hasUnverified) return 0;
+    this._pushHistory();
+    const before = this.items.length;
+    this.items = this.items.filter((it) => it.status !== "auto_unverified");
+    const removed = before - this.items.length;
+    if (removed > 0) {
+      this.selectedIdx = null;
+      this.hidePopover();
+      this.onSelectChange?.(null);
+      this.onChange?.(this.items);
+      this.draw();
+    }
+    return removed;
+  }
+
+  appendAutoLabels(newItems) {
+    if (!Array.isArray(newItems) || !newItems.length) return 0;
+    this._pushHistory();
+    const copies = JSON.parse(JSON.stringify(newItems));
+    this.items.push(...copies);
+    this.hidePopover();
+    this.onChange?.(this.items);
+    this.draw();
+    return copies.length;
+  }
+
   hidePopover() {
+    this.reviewingIdx = null;
     this.popover.classList.add("hidden");
   }
 
-  _showReviewPopover(idx, sx, sy) {
+  _showReviewPopover(idx, cx, cy) {
     const item = this.items[idx];
-    if (!item || item.status !== "auto_unverified") {
+    if (!item) {
       this.hidePopover();
       return;
     }
-    const conf = item.confidence != null ? `${(item.confidence * 100).toFixed(1)}%` : "N/A";
-    const model = item.model_name || "auto";
+    this.reviewingIdx = idx;
+    this.selectedIdx = idx;
+    this.onSelectChange?.(idx);
+
+    const style = STATUS_STYLES[item.status] || STATUS_STYLES.human;
+    const isUnverified = item.status === "auto_unverified";
+    this.popover.style.borderColor = style.stroke;
+
+    const classOpts = this.classes.includes(item.label)
+      ? this.classes
+      : [item.label, ...this.classes];
+    const confStr = item.confidence != null ? `${Math.round(item.confidence * 100)}%` : null;
+    const extraMeta = [item.model_name, confStr].filter(Boolean).join(" · ");
+
     this.popover.innerHTML = `
-      <div class="popover-meta"><strong>${item.label}</strong> (${model}, conf ${conf})</div>
+      <div class="popover-header">
+        <span class="pop-status-badge" style="border-color:${style.stroke};color:${style.stroke}">${style.label}</span>
+        ${extraMeta ? `<span class="popover-meta">${extraMeta}</span>` : ""}
+      </div>
+      <label class="pop-class-row">
+        <span>Class</span>
+        <select data-role="class-select">
+          ${classOpts
+            .map(
+              (c) =>
+                `<option value="${c}" ${c === item.label ? "selected" : ""}>${c}</option>`
+            )
+            .join("")}
+        </select>
+      </label>
       <div class="popover-actions">
-        <button data-act="accept" class="btn btn-success btn-sm">Accept</button>
-        <button data-act="edit" class="btn btn-primary btn-sm">Edit</button>
-        <button data-act="reject" class="btn btn-danger btn-sm">Reject</button>
+        ${isUnverified ? `<button data-act="accept" class="btn btn-success btn-sm">Accept</button>` : ""}
+        ${isUnverified ? `<button data-act="edit" class="btn btn-primary btn-sm">Edit</button>` : ""}
+        <button data-act="delete" class="btn btn-danger btn-sm">Delete</button>
+        <button data-act="cancel" class="btn btn-ghost btn-sm">Cancel</button>
       </div>
     `;
-    this.popover.style.left = `${Math.min(this.canvas.width - 210, Math.max(10, sx + 12))}px`;
-    this.popover.style.top = `${Math.min(this.canvas.height - 90, Math.max(10, sy + 12))}px`;
+
+    const stageRect = this.canvas.parentElement.getBoundingClientRect();
+    const left = Math.min(stageRect.width - 250, Math.max(12, cx + 16));
+    const top = Math.min(stageRect.height - 135, Math.max(12, cy + 16));
+    this.popover.style.left = `${left}px`;
+    this.popover.style.top = `${top}px`;
     this.popover.classList.remove("hidden");
+
+    const classSel = this.popover.querySelector('[data-role="class-select"]');
+    if (classSel) {
+      classSel.onchange = () => {
+        this._pushHistory();
+        item.label = classSel.value;
+        this._markEditedIfAuto(idx);
+        this.onChange?.(this.items);
+        this.draw();
+      };
+    }
+
     this.popover.querySelectorAll("button").forEach((btn) => {
       btn.onclick = () => {
         const act = btn.dataset.act;
         if (act === "accept") {
+          this._pushHistory();
           item.status = "auto_accepted";
+          this.hidePopover();
+          this.onChange?.(this.items);
         } else if (act === "edit") {
+          this._pushHistory();
           item.status = "auto_edited";
-        } else if (act === "reject") {
+          this.hidePopover();
+          this.onChange?.(this.items);
+          this.onMessage?.("Marked as edited (verified). Drag vertices or click edges to adjust.");
+        } else if (act === "delete") {
+          this._pushHistory();
           this.items.splice(idx, 1);
           this.selectedIdx = null;
+          this.hidePopover();
           this.onSelectChange?.(null);
+          this.onChange?.(this.items);
+        } else {
+          this.hidePopover();
         }
-        this.hidePopover();
-        this.onChange?.(this.items);
         this.draw();
       };
     });
   }
 
-  _hitTestItem(sx, sy) {
-    for (let i = this.items.length - 1; i >= 0; i--) {
-      const it = this.items[i];
-      if (this.taskType === "bbox") {
-        const [x, y, w, h] = it.bounding_box;
-        const [x0, y0] = this._normToScreen(x, y);
-        const [x1, y1] = this._normToScreen(x + w, y + h);
-        if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) return i;
-      } else {
-        const ring = it.points?.[0] || [];
-        if (this._pointInRing(sx, sy, ring)) return i;
-      }
-    }
-    return null;
+  // --- Hit Testing (matching detvision_pipeline thresholds) ---
+  _isNearFirstPoint(cx, cy) {
+    if (this.activePoly.length < 3) return false;
+    const [fx, fy] = this._normToScreen(this.activePoly[0][0], this.activePoly[0][1]);
+    return Math.hypot(cx - fx, cy - fy) < 14;
   }
 
-  _hitTestVertex(sx, sy) {
+  _findVertexAt(cx, cy) {
     if (this.taskType !== "segm") return null;
+    const threshold = 11;
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
       if (it.status === "auto_unverified") continue;
       const ring = it.points?.[0] || [];
       for (let j = 0; j < ring.length; j++) {
         const [vx, vy] = this._normToScreen(ring[j][0], ring[j][1]);
-        if (Math.hypot(sx - vx, sy - vy) <= 7) return { itemIdx: i, ptIdx: j };
+        if (Math.hypot(cx - vx, cy - vy) <= threshold) {
+          return { itemIdx: i, ptIdx: j };
+        }
       }
     }
     return null;
   }
 
-  _pointInRing(sx, sy, ring) {
+  _findEdgeAt(cx, cy) {
+    if (this.taskType !== "segm") return null;
+    const threshold = 9;
+    let best = null;
+    let bestDist = threshold;
+
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      if (it.status === "auto_unverified") continue;
+      const ring = it.points?.[0] || [];
+      for (let j = 0; j < ring.length; j++) {
+        const k = (j + 1) % ring.length;
+        const [ax, ay] = this._normToScreen(ring[j][0], ring[j][1]);
+        const [bx, by] = this._normToScreen(ring[k][0], ring[k][1]);
+        const abx = bx - ax;
+        const aby = by - ay;
+        const lenSq = abx * abx + aby * aby;
+        if (lenSq === 0) continue;
+        const t = Math.max(0, Math.min(1, ((cx - ax) * abx + (cy - ay) * aby) / lenSq));
+        const projX = ax + t * abx;
+        const projY = ay + t * aby;
+        const dist = Math.hypot(cx - projX, cy - projY);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          best = {
+            itemIdx: i,
+            insertIdx: j + 1,
+            point: this._screenToNorm(projX, projY),
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  _pointInRing(cx, cy, ring) {
     let inside = false;
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
       const [xi, yi] = this._normToScreen(ring[i][0], ring[i][1]);
       const [xj, yj] = this._normToScreen(ring[j][0], ring[j][1]);
-      const intersect = yi > sy !== yj > sy && sx < ((xj - xi) * (sy - yi)) / (yj - yi + 1e-9) + xi;
+      const intersect =
+        yi > cy !== yj > cy && cx < ((xj - xi) * (cy - yi)) / (yj - yi + 1e-9) + xi;
       if (intersect) inside = !inside;
     }
     return inside;
   }
 
+  _isNearRingBorder(cx, cy, ring, threshold = 11) {
+    for (let i = 0; i < ring.length; i++) {
+      const j = (i + 1) % ring.length;
+      const [ax, ay] = this._normToScreen(ring[i][0], ring[i][1]);
+      const [bx, by] = this._normToScreen(ring[j][0], ring[j][1]);
+      const abx = bx - ax;
+      const aby = by - ay;
+      const lenSq = abx * abx + aby * aby;
+      const t =
+        lenSq === 0
+          ? 0
+          : Math.max(0, Math.min(1, ((cx - ax) * abx + (cy - ay) * aby) / lenSq));
+      if (Math.hypot(cx - (ax + t * abx), cy - (ay + t * aby)) <= threshold) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _findItemAt(cx, cy) {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const it = this.items[i];
+      if (this.taskType === "bbox") {
+        const [x, y, w, h] = it.bounding_box;
+        const [x0, y0] = this._normToScreen(x, y);
+        const [x1, y1] = this._normToScreen(x + w, y + h);
+        if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) return i;
+      } else {
+        const ring = it.points?.[0] || [];
+        if (it.status === "auto_unverified") {
+          if (this._pointInRing(cx, cy, ring) || this._isNearRingBorder(cx, cy, ring)) {
+            return i;
+          }
+        } else if (this._pointInRing(cx, cy, ring)) {
+          return i;
+        }
+      }
+    }
+    return null;
+  }
+
+  // --- Event Binding (detvision_pipeline click / drag / pan lifecycle) ---
   _bindEvents() {
-    window.addEventListener("resize", () => this.resizeAndDraw());
+    window.addEventListener("resize", () => {
+      if (this.img && !this.canvas.classList.contains("hidden")) {
+        this.resetView();
+      }
+    });
+
     window.addEventListener("keydown", (e) => {
-      if (e.code === "Space" && document.activeElement?.tagName !== "INPUT") {
+      if (
+        e.code === "Space" &&
+        !this.canvas.classList.contains("hidden") &&
+        !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+      ) {
+        e.preventDefault();
         this.spaceDown = true;
+        if (!this.isPanning) this.canvas.style.cursor = "grab";
       }
     });
+
     window.addEventListener("keyup", (e) => {
-      if (e.code === "Space") this.spaceDown = false;
-    });
-
-    this.canvas.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      if (this.taskType === "segm" && this.activePoly.length > 0) {
-        this.activePoly.pop();
-        this.draw();
+      if (e.code === "Space") {
+        this.spaceDown = false;
+        if (!this.isPanning) {
+          this.canvas.style.cursor = this.mode === "inspect" ? "grab" : "crosshair";
+        }
       }
     });
 
-    this.canvas.addEventListener("wheel", (e) => {
+    this.canvas.addEventListener(
+      "wheel",
+      (e) => {
+        if (!this.img) return;
+        e.preventDefault();
+        const [cx, cy] = this._getCanvasPoint(e);
+        const factor = e.deltaY < 0 ? 1.25 : 1 / 1.25;
+        this.setZoomAt(this.zoom * factor, cx, cy);
+      },
+      { passive: false }
+    );
+
+    this.canvas.addEventListener("dblclick", (e) => {
+      if (!this.img || this.mode !== "inspect") return;
       e.preventDefault();
-      this.zoomBy(e.deltaY < 0 ? 1.18 : 1 / 1.18);
-    }, { passive: false });
+      this.hidePopover();
+      this.resetView();
+    });
 
     this.canvas.addEventListener("mousedown", (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
+      if (!this.img) return;
+      const [cx, cy] = this._getCanvasPoint(e);
 
-      if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
+      // Middle-click, Space+left-click, or left-click in Inspect mode pans the viewport
+      if (
+        e.button === 1 ||
+        (e.button === 0 && (this.spaceDown || this.mode === "inspect"))
+      ) {
+        e.preventDefault();
         this.isPanning = true;
-        this.panStart = { x: e.clientX - this.panX, y: e.clientY - this.panY };
+        this.panStart = { x: cx - this.panX, y: cy - this.panY };
+        this.panOrigin = { x: cx, y: cy };
+        if (e.button === 0 && this.spaceDown) this.suppressNextClick = true;
+        this.canvas.style.cursor = "grabbing";
         return;
       }
-      if (e.button !== 0) return;
 
-      this.hidePopover();
+      if (e.button !== 0 || this.reviewingIdx !== null) return;
 
       if (this.taskType === "segm") {
-        // Closing active polygon by clicking near first vertex
-        if (this.activePoly.length >= 3) {
-          const [fx, fy] = this._normToScreen(this.activePoly[0][0], this.activePoly[0][1]);
-          if (Math.hypot(sx - fx, sy - fy) <= 10) {
-            this.finishPolygon();
-            return;
-          }
-        }
-        if (this.activePoly.length === 0) {
-          const vHit = this._hitTestVertex(sx, sy);
-          if (vHit) {
-            this.dragVertex = vHit;
-            this.selectedIdx = vHit.itemIdx;
-            this.onSelectChange?.(this.selectedIdx);
-            this.draw();
-            return;
-          }
-          const hit = this._hitTestItem(sx, sy);
-          if (hit !== null) {
-            this.selectedIdx = hit;
-            this.onSelectChange?.(hit);
-            this._showReviewPopover(hit, sx, sy);
-            this.draw();
-            return;
-          }
-        }
-        const [nx, ny] = this._screenToNorm(sx, sy);
-        this.activePoly.push([nx, ny]);
-        this.draw();
-      } else {
-        // BBox mode: select existing or start drawing new box
-        const hit = this._hitTestItem(sx, sy);
-        if (hit !== null && !e.shiftKey) {
-          this.selectedIdx = hit;
-          this.onSelectChange?.(hit);
-          this._showReviewPopover(hit, sx, sy);
+        if (this.activePoly.length > 0) return;
+
+        const hitVertex = this._findVertexAt(cx, cy);
+        if (hitVertex) {
+          this._pushHistory();
+          this._markEditedIfAuto(hitVertex.itemIdx);
+          this.draggingVertex = hitVertex;
+          this.selectedIdx = hitVertex.itemIdx;
+          this.onSelectChange?.(this.selectedIdx);
+          this.suppressNextClick = true;
+          this.canvas.style.cursor = "grabbing";
           this.draw();
           return;
         }
+
+        const hitEdge = this._findEdgeAt(cx, cy);
+        if (hitEdge) {
+          this._pushHistory();
+          this._markEditedIfAuto(hitEdge.itemIdx);
+          this.items[hitEdge.itemIdx].points[0].splice(hitEdge.insertIdx, 0, hitEdge.point);
+          this.draggingVertex = { itemIdx: hitEdge.itemIdx, ptIdx: hitEdge.insertIdx };
+          this.selectedIdx = hitEdge.itemIdx;
+          this.onSelectChange?.(this.selectedIdx);
+          this.hoveredEdge = null;
+          this.suppressNextClick = true;
+          this.canvas.style.cursor = "grabbing";
+          this.draw();
+        }
+      } else {
+        // BBox mode: if clicking existing box without Shift, let click open popover
+        const hit = this._findItemAt(cx, cy);
+        if (hit !== null && !e.shiftKey) return;
         this.selectedIdx = null;
         this.onSelectChange?.(null);
-        this.dragBoxStart = this._screenToNorm(sx, sy);
+        this.dragBoxStart = this._screenToNorm(cx, cy);
         this.dragBoxCur = this.dragBoxStart;
-      }
-    });
-
-    this.canvas.addEventListener("mousemove", (e) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-
-      if (this.isPanning && this.panStart) {
-        this.panX = e.clientX - this.panStart.x;
-        this.panY = e.clientY - this.panStart.y;
-        this.draw();
-        return;
-      }
-      if (this.dragVertex) {
-        const [nx, ny] = this._screenToNorm(sx, sy);
-        const it = this.items[this.dragVertex.itemIdx];
-        it.points[0][this.dragVertex.ptIdx] = [nx, ny];
-        if (it.status === "auto_accepted") it.status = "auto_edited";
-        this.draw();
-        return;
-      }
-      if (this.dragBoxStart) {
-        this.dragBoxCur = this._screenToNorm(sx, sy);
-        this.draw();
       }
     });
 
@@ -335,9 +663,14 @@ export class AnnotationCanvas {
       if (this.isPanning) {
         this.isPanning = false;
         this.panStart = null;
+        this.panOrigin = null;
+        this.canvas.style.cursor =
+          this.spaceDown || this.mode === "inspect" ? "grab" : "crosshair";
       }
-      if (this.dragVertex) {
-        this.dragVertex = null;
+      if (this.draggingVertex) {
+        this.draggingVertex = null;
+        this.canvas.style.cursor = this.hoveredVertex ? "grab" : "crosshair";
+        this.draw();
         this.onChange?.(this.items);
       }
       if (this.dragBoxStart && this.dragBoxCur) {
@@ -348,6 +681,7 @@ export class AnnotationCanvas {
         this.dragBoxStart = null;
         this.dragBoxCur = null;
         if (w >= 0.008 && h >= 0.008) {
+          this._pushHistory();
           this.items.push({
             label: this.activeClass,
             bounding_box: [x0, y0, w, h],
@@ -356,43 +690,216 @@ export class AnnotationCanvas {
             confidence: null,
           });
           this.selectedIdx = this.items.length - 1;
+          this.suppressNextClick = true;
           this.onSelectChange?.(this.selectedIdx);
           this.onChange?.(this.items);
         }
         this.draw();
       }
+      if (this.suppressNextClick) {
+        setTimeout(() => {
+          this.suppressNextClick = false;
+        }, 0);
+      }
+    });
+
+    this.canvas.addEventListener("click", (e) => {
+      if (!this.img) return;
+      if (this.suppressNextClick) {
+        this.suppressNextClick = false;
+        return;
+      }
+      const [cx, cy] = this._getCanvasPoint(e);
+
+      // If review/delete popover is open, any canvas click closes it
+      if (this.reviewingIdx !== null) {
+        this.hidePopover();
+        this.draw();
+        return;
+      }
+
+      // Inspect mode: clicking a shape opens its popover (or just selects it in readOnly review mode)
+      if (this.mode === "inspect") {
+        const hit = this._findItemAt(cx, cy);
+        if (hit !== null) {
+          if (this.readOnly) {
+            this.selectedIdx = hit;
+            this.onSelectChange?.(hit);
+          } else {
+            this._showReviewPopover(hit, cx, cy);
+          }
+          this.draw();
+        }
+        return;
+      }
+
+      if (this.taskType === "bbox") {
+        const hit = this._findItemAt(cx, cy);
+        if (hit !== null) {
+          this._showReviewPopover(hit, cx, cy);
+          this.draw();
+        }
+        return;
+      }
+
+      // Segm mode: clicking an unverified polygon (anywhere) or verified polygon area opens popover
+      if (this.activePoly.length === 0) {
+        const hitIdx = this._findItemAt(cx, cy);
+        if (hitIdx !== null) {
+          this._showReviewPopover(hitIdx, cx, cy);
+          this.draw();
+          return;
+        }
+      }
+
+      if (this._isNearFirstPoint(cx, cy)) {
+        this.finishPolygon();
+      } else {
+        this.activePoly.push(this._screenToNorm(cx, cy));
+        this.hoveredVertex = null;
+        this.hoveredEdge = null;
+        this.draw();
+      }
+    });
+
+    this.canvas.addEventListener("mousemove", (e) => {
+      if (!this.img) return;
+      const [cx, cy] = this._getCanvasPoint(e);
+
+      if (this.isPanning && this.panStart) {
+        if (
+          this.panOrigin &&
+          Math.hypot(cx - this.panOrigin.x, cy - this.panOrigin.y) > 4
+        ) {
+          this.suppressNextClick = true;
+        }
+        this.panX = cx - this.panStart.x;
+        this.panY = cy - this.panStart.y;
+        this.draw();
+        return;
+      }
+
+      if (this.mode === "inspect") {
+        this.canvas.style.cursor =
+          this._findItemAt(cx, cy) !== null ? "pointer" : "grab";
+        return;
+      }
+
+      if (this.draggingVertex) {
+        this.items[this.draggingVertex.itemIdx].points[0][this.draggingVertex.ptIdx] =
+          this._screenToNorm(cx, cy);
+        this.draw();
+        return;
+      }
+
+      if (this.dragBoxStart) {
+        this.dragBoxCur = this._screenToNorm(cx, cy);
+        this.draw();
+        return;
+      }
+
+      if (this.taskType === "segm") {
+        if (this.activePoly.length > 0) {
+          this.hoverPoint = this._screenToNorm(cx, cy);
+          this.canvas.style.cursor = this.spaceDown ? "grab" : "crosshair";
+          this.draw();
+          return;
+        }
+
+        this.hoveredVertex = this._findVertexAt(cx, cy);
+        this.hoveredEdge = this.hoveredVertex ? null : this._findEdgeAt(cx, cy);
+        if (this.spaceDown || this.hoveredVertex) this.canvas.style.cursor = "grab";
+        else if (this.hoveredEdge) this.canvas.style.cursor = "copy";
+        else if (this._findItemAt(cx, cy) !== null) this.canvas.style.cursor = "pointer";
+        else this.canvas.style.cursor = "crosshair";
+        this.draw();
+      } else {
+        if (this.spaceDown) this.canvas.style.cursor = "grab";
+        else if (this._findItemAt(cx, cy) !== null) this.canvas.style.cursor = "pointer";
+        else this.canvas.style.cursor = "crosshair";
+      }
+    });
+
+    this.canvas.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (!this.img || this.taskType !== "segm" || this.mode !== "annotate") return;
+
+      if (this.activePoly.length > 0) {
+        this.activePoly.pop();
+        if (this.activePoly.length === 0) this.hoverPoint = null;
+        this.draw();
+        return;
+      }
+
+      const [cx, cy] = this._getCanvasPoint(e);
+      const hitVertex = this._findVertexAt(cx, cy);
+      if (hitVertex) {
+        this._pushHistory();
+        const ring = this.items[hitVertex.itemIdx].points[0];
+        if (ring.length <= 3) {
+          this.items.splice(hitVertex.itemIdx, 1);
+          this.selectedIdx = null;
+          this.hidePopover();
+          this.onSelectChange?.(null);
+          this.onMessage?.("Polygon removed (fewer than 3 points left).");
+        } else {
+          this._markEditedIfAuto(hitVertex.itemIdx);
+          ring.splice(hitVertex.ptIdx, 1);
+        }
+        this.hoveredVertex = null;
+        this.draw();
+        this.onChange?.(this.items);
+      }
     });
   }
 
+  // --- Rendering ---
   draw() {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     if (!this.img) return;
 
-    const r = this._imageRect();
+    // Nearest-neighbor rendering: show true uninterpolated sensor pixels
+    const s = this._currentScale();
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(this.img, r.x, r.y, r.w, r.h);
+    ctx.drawImage(
+      this.img,
+      this.panX,
+      this.panY,
+      this.img.naturalWidth * s,
+      this.img.naturalHeight * s
+    );
 
-    // Draw saved items
+    const vertexRadius = 6;
+
+    // Completed shapes
     this.items.forEach((it, idx) => {
-      const color = STATUS_COLORS[it.status] || STATUS_COLORS.human;
-      const isSelected = idx === this.selectedIdx;
+      const style = STATUS_STYLES[it.status] || STATUS_STYLES.human;
+      const isHighlighted = idx === this.reviewingIdx || idx === this.selectedIdx;
+
       ctx.save();
-      ctx.strokeStyle = isSelected ? "#ffffff" : color;
-      ctx.lineWidth = isSelected ? 3 : 2;
-      if (it.status === "auto_unverified") ctx.setLineDash([6, 4]);
+      ctx.fillStyle = style.fill;
+      ctx.strokeStyle = style.stroke;
+      ctx.lineWidth = isHighlighted ? 4 : 2.5;
+      if (isHighlighted) {
+        ctx.shadowColor = "#ffffff";
+        ctx.shadowBlur = 10;
+      }
+      if (style.dashed) ctx.setLineDash([7, 5]);
+
+      const confSuffix =
+        it.confidence != null ? ` ${Math.round(it.confidence * 100)}%` : "";
 
       if (this.taskType === "bbox") {
         const [x, y, w, h] = it.bounding_box;
         const [x0, y0] = this._normToScreen(x, y);
         const [x1, y1] = this._normToScreen(x + w, y + h);
-        ctx.fillStyle = `${color}28`;
         ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
         ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
         ctx.setLineDash([]);
-        ctx.fillStyle = color;
-        ctx.font = "600 12px Inter, sans-serif";
-        ctx.fillText(it.label, x0 + 4, Math.max(14, y0 - 4));
+        ctx.font = "bold 14px system-ui, sans-serif";
+        ctx.fillStyle = style.stroke;
+        ctx.fillText(`${it.label}${confSuffix}`, x0 + 6, Math.max(18, y0 - 6));
       } else {
         const ring = it.points?.[0] || [];
         if (ring.length >= 3) {
@@ -403,31 +910,61 @@ export class AnnotationCanvas {
             else ctx.lineTo(sx, sy);
           });
           ctx.closePath();
-          ctx.fillStyle = `${color}30`;
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
 
-          ctx.setLineDash([]);
+          // Vertex handles (matching detvision_pipeline style)
+          ring.forEach(([nx, ny], vIdx) => {
+            const [vx, vy] = this._normToScreen(nx, ny);
+            const isHot =
+              (this.draggingVertex &&
+                this.draggingVertex.itemIdx === idx &&
+                this.draggingVertex.ptIdx === vIdx) ||
+              (this.hoveredVertex &&
+                this.hoveredVertex.itemIdx === idx &&
+                this.hoveredVertex.ptIdx === vIdx);
+            ctx.beginPath();
+            ctx.arc(vx, vy, isHot ? vertexRadius * 1.4 : vertexRadius, 0, Math.PI * 2);
+            ctx.fillStyle = isHot ? "#facc15" : "#ffffff";
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = style.stroke;
+            ctx.stroke();
+          });
+
           const [lx, ly] = this._normToScreen(ring[0][0], ring[0][1]);
-          ctx.fillStyle = color;
-          ctx.font = "600 12px Inter, sans-serif";
-          ctx.fillText(it.label, lx + 6, Math.max(14, ly - 6));
-
-          if (it.status !== "auto_unverified") {
-            ring.forEach(([nx, ny]) => {
-              const [sx, sy] = this._normToScreen(nx, ny);
-              ctx.beginPath();
-              ctx.arc(sx, sy, 4, 0, Math.PI * 2);
-              ctx.fillStyle = isSelected ? "#ffffff" : color;
-              ctx.fill();
-            });
-          }
+          ctx.font = "bold 14px system-ui, sans-serif";
+          ctx.fillStyle = style.stroke;
+          ctx.fillText(`${it.label}${confSuffix}`, lx + 8, Math.max(18, ly - 8));
+          return;
         }
       }
       ctx.restore();
     });
 
-    // Active draft box
+    // Edge-insert preview handle (segm)
+    if (
+      this.taskType === "segm" &&
+      this.hoveredEdge &&
+      !this.hoveredVertex &&
+      !this.draggingVertex &&
+      this.activePoly.length === 0
+    ) {
+      const [ex, ey] = this._normToScreen(
+        this.hoveredEdge.point[0],
+        this.hoveredEdge.point[1]
+      );
+      ctx.beginPath();
+      ctx.arc(ex, ey, vertexRadius * 1.25, 0, Math.PI * 2);
+      ctx.fillStyle = "#22c55e";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+    }
+
+    // Active draft box (bbox)
     if (this.dragBoxStart && this.dragBoxCur) {
       const [x0, y0] = this._normToScreen(
         Math.min(this.dragBoxStart[0], this.dragBoxCur[0]),
@@ -437,31 +974,34 @@ export class AnnotationCanvas {
         Math.max(this.dragBoxStart[0], this.dragBoxCur[0]),
         Math.max(this.dragBoxStart[1], this.dragBoxCur[1])
       );
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 2.5;
       ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
     }
 
-    // Active draft polygon
+    // Active in-progress polygon with rubber-band line (segm)
     if (this.activePoly.length > 0) {
-      ctx.save();
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
       ctx.beginPath();
       this.activePoly.forEach(([nx, ny], j) => {
         const [sx, sy] = this._normToScreen(nx, ny);
         if (j === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
       });
+      if (this.hoverPoint) {
+        const [hx, hy] = this._normToScreen(this.hoverPoint[0], this.hoverPoint[1]);
+        ctx.lineTo(hx, hy);
+      }
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "#facc15";
       ctx.stroke();
-      this.activePoly.forEach(([nx, ny], j) => {
-        const [sx, sy] = this._normToScreen(nx, ny);
+
+      for (let i = 0; i < this.activePoly.length; i++) {
+        const [vx, vy] = this._normToScreen(this.activePoly[i][0], this.activePoly[i][1]);
         ctx.beginPath();
-        ctx.arc(sx, sy, j === 0 ? 6 : 4, 0, Math.PI * 2);
-        ctx.fillStyle = j === 0 ? "#22c55e" : "#38bdf8";
+        ctx.arc(vx, vy, i === 0 ? vertexRadius * 1.3 : vertexRadius, 0, Math.PI * 2);
+        ctx.fillStyle = i === 0 ? "#22c55e" : "#facc15";
         ctx.fill();
-      });
-      ctx.restore();
+      }
     }
   }
 }

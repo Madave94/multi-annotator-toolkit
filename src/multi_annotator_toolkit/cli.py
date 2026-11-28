@@ -10,7 +10,12 @@ import fiftyone as fo
 
 from multi_annotator_toolkit.demo import build_mini_dataset, build_mini_session_dataset
 from multi_annotator_toolkit.io_coco import import_coco
-from multi_annotator_toolkit.project import apply_project_config, export_project_coco
+from multi_annotator_toolkit.project import (
+    VALID_CONFLICT_POLICIES,
+    apply_project_config,
+    export_project_coco,
+    import_project_coco,
+)
 from multi_annotator_toolkit.schema import get_or_create_dataset
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -147,16 +152,16 @@ def config_main() -> None:
         f"(total_samples={res['total_samples']}, added_images={res['added_images']})."
     )
     print(f"  Visible classes: {res['classes']}")
-    print(f"  Visible tagging fields: {res['tagging_fields']}")
+    print(f"  Visible quality screening fields: {res['screening_fields']}")
     for item in res["removed_classes_impact"]:
         print(
             f"  [Notice] Class '{item['class']}' removed from schema: "
             f"{item['impacted_samples']} sample(s) / {item['impacted_instances']} instance(s) still retain it. "
             f"Undo: {item['undo_hint']}"
         )
-    for item in res["removed_tagging_impact"]:
+    for item in res["removed_screening_impact"]:
         print(
-            f"  [Notice] Tagging field '{item['key']}' removed from schema: "
+            f"  [Notice] Quality screening field '{item['key']}' removed from schema: "
             f"{item['impacted_samples']} sample(s) still retain values. "
             f"Undo: {item['undo_hint']}"
         )
@@ -190,3 +195,68 @@ def export_main() -> None:
         use_rater_keys=args.rater_keys,
     )
     print(f"Exported dataset '{args.dataset}' (with mat-project) to {out}.")
+
+
+def import_main() -> None:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Restore or merge a mat-export JSON (with 'mat-project') into a FiftyOne dataset."
+        )
+    )
+    parser.add_argument("--dataset", required=True, help="Target FiftyOne dataset name.")
+    parser.add_argument("--input", required=True, help="Path to mat-export JSON file.")
+    parser.add_argument("--images", required=True, help="Path to images directory.")
+    parser.add_argument(
+        "--on-conflict",
+        default="fail",
+        choices=list(VALID_CONFLICT_POLICIES),
+        help=(
+            "How to handle diverged (image, task, entity_id) or tagging conflicts "
+            "(default: fail)."
+        ),
+    )
+    parser.add_argument(
+        "--rename-suffix",
+        default=None,
+        help="Entity suffix required for --on-conflict keep-both (e.g. machine_b).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview changes and conflicts without modifying the dataset.",
+    )
+    args = parser.parse_args()
+
+    res = import_project_coco(
+        args.dataset,
+        args.input,
+        args.images,
+        on_conflict=args.on_conflict,
+        rename_suffix=args.rename_suffix,
+        dry_run=args.dry_run,
+    )
+    prefix = "[DRY RUN] " if res["dry_run"] else ""
+    print(
+        f"{prefix}{res['mode'].capitalize()} into '{res['dataset']}' "
+        f"(added_images={res['added_images']}, "
+        f"added_entity_fields={res['added_entity_fields']}, "
+        f"unchanged_skipped={res['unchanged_skipped']}, "
+        f"overwritten={res['overwritten_fields']}, "
+        f"kept_both={res['kept_both_fields']}, "
+        f"skipped_conflicts={res['skipped_conflicts']}, "
+        f"conflicts={len(res['conflicts'])})."
+    )
+    for c in res["conflicts"][:20]:
+        if c["task"] == "screening":
+            print(
+                f"  [Conflict] {c['file_name']} [screening] entity={c['entity_id']} "
+                f"(existing={c['existing']!r} vs incoming={c['incoming']!r})"
+            )
+        else:
+            sess = f" session={c['session_id']}" if c.get("session_id") else ""
+            print(
+                f"  [Conflict] {c['file_name']} [{c['task']}] entity={c['entity_id']}{sess} "
+                f"(existing={c['existing_count']} vs incoming={c['incoming_count']})"
+            )
+    if len(res["conflicts"]) > 20:
+        print(f"  ... and {len(res['conflicts']) - 20} more.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 from typing import Any
 
@@ -29,18 +30,31 @@ from multi_annotator_toolkit.annotator.auth import (
 from multi_annotator_toolkit.jobs import (
     JOBS_INFO_KEY,
     create_job,
-    get_tagging_schema,
+    create_session,
+    delete_job,
+    delete_session,
+    get_job_details,
+    get_review_reasons,
+    get_sample_review,
+    get_screening_schema,
     is_sample_completed_for_job,
     list_jobs,
-    mark_tagging_completed,
+    list_review_jobs,
+    list_sessions,
+    mark_screening_completed,
+    save_sample_review,
+    update_job,
 )
 from multi_annotator_toolkit.schema import (
-    TAGGING_FIELD,
+    ENTITY_LIST_FIELD,
+    SCREENING_FIELD,
     entity_field_name,
     ensure_dataset_schema,
+    get_entity_fields,
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+VALID_CONSENSUS_MODES = ("majority", "minority", "full")
 
 
 class LoginPayload(BaseModel):
@@ -60,20 +74,76 @@ class UpdateUserPayload(BaseModel):
     password: str | None = None
 
 
+class SampleFilterPayload(BaseModel):
+    filter_tag: str | None = None
+    folder_prefix: str | None = None
+    screening_filters: dict[str, Any] | None = None
+    screening_consensus: str = "majority"
+    min_screeners: int | None = None
+    max_screeners: int | None = None
+    min_annotators: int | None = None
+    max_annotators: int | None = None
+    sample_ids: list[str] | None = None
+    limit: int = 24
+
+
 class CreateJobPayload(BaseModel):
     name: str
     task_type: str
     entity_ids: list[str]
+    reviewer_ids: list[str] | None = None
+    autolabel_models: list[str] | None = None
     session_id: str | None = None
     classes: list[str] | None = None
     filter_tag: str | None = None
+    folder_prefix: str | None = None
+    screening_filters: dict[str, Any] | None = None
+    screening_consensus: str = "majority"
+    min_screeners: int | None = None
+    max_screeners: int | None = None
+    min_annotators: int | None = None
+    max_annotators: int | None = None
+    sample_ids: list[str] | None = None
+
+
+class UpdateJobPayload(BaseModel):
+    name: str | None = None
+    entity_ids: list[str] | None = None
+    reviewer_ids: list[str] | None = None
+    autolabel_models: list[str] | None = None
+    filter_tag: str | None = None
+    folder_prefix: str | None = None
+    screening_filters: dict[str, Any] | None = None
+    screening_consensus: str = "majority"
+    min_screeners: int | None = None
+    max_screeners: int | None = None
+    min_annotators: int | None = None
+    max_annotators: int | None = None
+    sample_ids: list[str] | None = None
+
+
+class LoadAutoLabelsPayload(BaseModel):
+    model_entity_id: str
+
+
+class CreateSessionPayload(BaseModel):
+    session_id: str
+    name: str = ""
+    description: str = ""
+
+
+class ReviewSavePayload(BaseModel):
+    status: str
+    image_tags: list[str] | None = None
+    comment: str = ""
+    instance_issues: dict[str, dict[str, Any]] | None = None
 
 
 class AnnotationsPayload(BaseModel):
     items: list[dict[str, Any]]
 
 
-class TaggingSavePayload(BaseModel):
+class ScreeningSavePayload(BaseModel):
     values: dict[str, Any]
     completed: bool = True
 
@@ -92,7 +162,7 @@ def create_app(
     ensure_dataset_schema(dataset)
     cookie_secret = user_store.get_cookie_secret()
 
-    app = FastAPI(title="Multi-Annotator Toolkit — Annotator UI", version="0.6.0")
+    app = FastAPI(title="Multi-Annotator Toolkit — Annotator UI", version="0.6.2")
 
     def get_current_user(request: Request) -> dict[str, Any]:
         token = request.cookies.get(SESSION_COOKIE_NAME, "")
@@ -188,21 +258,281 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"user": user}
 
+    def _dataset_folder_root() -> Path | None:
+        fps = dataset.values("filepath")
+        if not fps:
+            return None
+        parents = [str(Path(fp).resolve().parent) for fp in fps]
+        return Path(os.path.commonpath(parents))
+
+    def _sample_rel_folder(filepath: str, root: Path | None) -> str:
+        if root is None:
+            return "."
+        rel = Path(filepath).resolve().parent.relative_to(root).as_posix()
+        return rel or "."
+
+    def _value_matches_condition(val: Any, cond: Any, ftype: str | None) -> bool:
+        if ftype == "bool":
+            return val is bool(cond)
+        if ftype == "choice":
+            return val == cond
+        if ftype == "multi_choice":
+            required = cond if isinstance(cond, list) else [cond]
+            cur = val if isinstance(val, list) else []
+            return all(r in cur for r in required)
+        if ftype == "number":
+            if not isinstance(cond, dict) or val is None:
+                return False
+            fval = float(val)
+            min_v = cond.get("min")
+            max_v = cond.get("max")
+            if min_v is not None and fval < float(min_v):
+                return False
+            if max_v is not None and fval > float(max_v):
+                return False
+            return True
+        return val == cond
+
+    def _matches_screening_filters(
+        sample_screening: dict[str, Any],
+        screening_filters: dict[str, Any] | None,
+        schema_by_key: dict[str, dict[str, Any]],
+        consensus_mode: str = "majority",
+    ) -> bool:
+        if consensus_mode not in VALID_CONSENSUS_MODES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid screening_consensus {consensus_mode!r}; expected one of {VALID_CONSENSUS_MODES}.",
+            )
+        if not screening_filters:
+            return True
+
+        entity_dicts = [v for v in sample_screening.values() if isinstance(v, dict)]
+        for key, cond in screening_filters.items():
+            if cond is None or cond == "":
+                continue
+            spec = schema_by_key.get(key)
+            ftype = spec["type"] if spec else None
+            if ftype == "number" and isinstance(cond, dict):
+                if cond.get("min") is None and cond.get("max") is None:
+                    continue
+
+            answers = [d.get(key) for d in entity_dicts if d.get(key) is not None]
+            if not answers:
+                return False
+            hits = sum(1 for v in answers if _value_matches_condition(v, cond, ftype))
+            ratio = hits / len(answers)
+            if consensus_mode == "full":
+                if hits != len(answers):
+                    return False
+            elif consensus_mode == "minority":
+                if ratio < (1.0 / 3.0) - 1e-9:
+                    return False
+            else:  # "majority"
+                if ratio < 0.5 - 1e-9:
+                    return False
+        return True
+
+    def _filter_samples(
+        *,
+        filter_tag: str | None = None,
+        folder_prefix: str | None = None,
+        screening_filters: dict[str, Any] | None = None,
+        screening_consensus: str = "majority",
+        min_screeners: int | None = None,
+        max_screeners: int | None = None,
+        min_annotators: int | None = None,
+        max_annotators: int | None = None,
+        sample_ids: list[str] | None = None,
+    ) -> tuple[list[fo.Sample], Path | None]:
+        root = _dataset_folder_root()
+        if sample_ids is not None and len(sample_ids) == 0:
+            return [], root
+        schema_by_key = {f["key"]: f for f in get_screening_schema(dataset)}
+        clean_folder = (folder_prefix or "").strip().strip("/")
+        base_view = dataset.select(sample_ids) if sample_ids is not None else dataset
+        if filter_tag:
+            base_view = base_view.match_tags(filter_tag)
+
+        matched: list[fo.Sample] = []
+        for sample in base_view:
+            if clean_folder and clean_folder != ".":
+                rel = _sample_rel_folder(sample.filepath, root)
+                if rel != clean_folder and not rel.startswith(f"{clean_folder}/"):
+                    continue
+            elif clean_folder == ".":
+                rel = _sample_rel_folder(sample.filepath, root)
+                if rel != ".":
+                    continue
+
+            sample_screening = {
+                k: v for k, v in (sample[SCREENING_FIELD] or {}).items() if isinstance(v, dict)
+            }
+            n_screeners = len(sample_screening)
+            if min_screeners is not None and n_screeners < min_screeners:
+                continue
+            if max_screeners is not None and n_screeners > max_screeners:
+                continue
+
+            n_annotators = len(set(sample[ENTITY_LIST_FIELD] or []))
+            if min_annotators is not None and n_annotators < min_annotators:
+                continue
+            if max_annotators is not None and n_annotators > max_annotators:
+                continue
+
+            if not _matches_screening_filters(
+                sample_screening, screening_filters, schema_by_key, screening_consensus
+            ):
+                continue
+            matched.append(sample)
+        return matched, root
+
+    @app.get("/api/admin/sessions")
+    def api_admin_list_sessions(_: dict[str, Any] = Depends(require_admin)):
+        return {"sessions": list_sessions(dataset)}
+
+    @app.post("/api/admin/sessions")
+    def api_admin_create_session(
+        payload: CreateSessionPayload, _: dict[str, Any] = Depends(require_admin)
+    ):
+        try:
+            sess = create_session(
+                dataset,
+                payload.session_id,
+                name=payload.name,
+                description=payload.description,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"session": sess}
+
+    @app.delete("/api/admin/sessions/{session_id}")
+    def api_admin_delete_session(
+        session_id: str, _: dict[str, Any] = Depends(require_admin)
+    ):
+        try:
+            return delete_session(dataset, session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.get("/api/admin/jobs")
     def api_admin_list_jobs(_: dict[str, Any] = Depends(require_admin)):
         return {"jobs": list_jobs(dataset)}
+
+    @app.get("/api/admin/filters")
+    def api_admin_filters(_: dict[str, Any] = Depends(require_admin)):
+        """Return available FiftyOne tags, folder hierarchy, and screening schema for job filtering."""
+        counts = dataset.count_sample_tags()
+        tags = [
+            {"tag": tag, "count": int(cnt)}
+            for tag, cnt in sorted(counts.items())
+            if not tag.startswith("job:")
+        ]
+        root = _dataset_folder_root()
+        folder_counts: dict[str, int] = {}
+        tree_samples: list[dict[str, str]] = []
+        for s in dataset:
+            rel = _sample_rel_folder(s.filepath, root)
+            tree_samples.append(
+                {
+                    "id": s.id,
+                    "filename": Path(s.filepath).name,
+                    "folder": rel,
+                }
+            )
+            if rel == ".":
+                folder_counts["."] = folder_counts.get(".", 0) + 1
+            else:
+                parts = rel.split("/")
+                for i in range(1, len(parts) + 1):
+                    prefix = "/".join(parts[:i])
+                    folder_counts[prefix] = folder_counts.get(prefix, 0) + 1
+        tree_samples.sort(key=lambda x: (x["folder"] != ".", x["folder"], x["filename"]))
+        folders = [
+            {"path": p, "count": c}
+            for p, c in sorted(folder_counts.items(), key=lambda kv: (kv[0] != ".", kv[0]))
+        ]
+        model_entities: dict[str, list[str]] = {"bbox": [], "segm": []}
+        for meta in get_entity_fields(dataset).values():
+            if meta.get("entity_type") == "model" and meta.get("task") in model_entities:
+                eid = meta["entity_id"]
+                if eid not in model_entities[meta["task"]]:
+                    model_entities[meta["task"]].append(eid)
+        for k in model_entities:
+            model_entities[k].sort()
+
+        return {
+            "total_samples": len(dataset),
+            "tags": tags,
+            "folders": folders,
+            "tree_samples": tree_samples,
+            "screening_schema": get_screening_schema(dataset),
+            "model_entities": model_entities,
+        }
+
+    @app.post("/api/admin/samples/preview")
+    def api_admin_preview_samples(
+        payload: SampleFilterPayload, _: dict[str, Any] = Depends(require_admin)
+    ):
+        """Preview matched sample count and thumbnails for Admin job creation filters."""
+        matched, root = _filter_samples(
+            filter_tag=payload.filter_tag,
+            folder_prefix=payload.folder_prefix,
+            screening_filters=payload.screening_filters,
+            screening_consensus=payload.screening_consensus,
+            min_screeners=payload.min_screeners,
+            max_screeners=payload.max_screeners,
+            min_annotators=payload.min_annotators,
+            max_annotators=payload.max_annotators,
+            sample_ids=payload.sample_ids,
+        )
+        limit = max(1, min(100, int(payload.limit or 24)))
+        preview = [
+            {
+                "id": s.id,
+                "filename": Path(s.filepath).name,
+                "folder": _sample_rel_folder(s.filepath, root),
+                "tags": [t for t in (s.tags or []) if not t.startswith("job:")],
+                "screener_count": len(
+                    {k: v for k, v in (s[SCREENING_FIELD] or {}).items() if isinstance(v, dict)}
+                ),
+                "annotator_count": len(set(s[ENTITY_LIST_FIELD] or [])),
+            }
+            for s in matched[:limit]
+        ]
+        return {
+            "total_samples": len(dataset),
+            "matched_count": len(matched),
+            "matched_ids": [s.id for s in matched],
+            "samples": preview,
+        }
 
     @app.post("/api/admin/jobs")
     def api_admin_create_job(
         payload: CreateJobPayload, _: dict[str, Any] = Depends(require_admin)
     ):
-        view = dataset.match_tags(payload.filter_tag) if payload.filter_tag else dataset
+        matched, _ = _filter_samples(
+            filter_tag=payload.filter_tag,
+            folder_prefix=payload.folder_prefix,
+            screening_filters=payload.screening_filters,
+            screening_consensus=payload.screening_consensus,
+            min_screeners=payload.min_screeners,
+            max_screeners=payload.max_screeners,
+            min_annotators=payload.min_annotators,
+            max_annotators=payload.max_annotators,
+            sample_ids=payload.sample_ids,
+        )
+        view = dataset.select([s.id for s in matched])
         try:
             job = create_job(
                 view,
                 name=payload.name,
                 task_type=payload.task_type,  # type: ignore[arg-type]
                 entity_ids=payload.entity_ids,
+                reviewer_ids=payload.reviewer_ids,
+                autolabel_models=payload.autolabel_models,
                 session_id=payload.session_id,
                 classes=payload.classes,
             )
@@ -210,13 +540,61 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"job": job}
 
+    @app.get("/api/admin/jobs/{job_id}")
+    def api_admin_get_job(job_id: str, _: dict[str, Any] = Depends(require_admin)):
+        try:
+            return get_job_details(dataset, job_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.patch("/api/admin/jobs/{job_id}")
+    def api_admin_update_job(
+        job_id: str,
+        payload: UpdateJobPayload,
+        _: dict[str, Any] = Depends(require_admin),
+    ):
+        matched, _ = _filter_samples(
+            filter_tag=payload.filter_tag,
+            folder_prefix=payload.folder_prefix,
+            screening_filters=payload.screening_filters,
+            screening_consensus=payload.screening_consensus,
+            min_screeners=payload.min_screeners,
+            max_screeners=payload.max_screeners,
+            min_annotators=payload.min_annotators,
+            max_annotators=payload.max_annotators,
+            sample_ids=payload.sample_ids,
+        )
+        try:
+            job = update_job(
+                dataset,
+                job_id,
+                name=payload.name,
+                entity_ids=payload.entity_ids,
+                reviewer_ids=payload.reviewer_ids,
+                autolabel_models=payload.autolabel_models,
+                sample_ids=[s.id for s in matched],
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"job": job}
+
+    @app.delete("/api/admin/jobs/{job_id}")
+    def api_admin_delete_job(job_id: str, _: dict[str, Any] = Depends(require_admin)):
+        try:
+            return delete_job(dataset, job_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     @app.get("/api/admin/schema")
     def api_get_project_schema(_: dict[str, Any] = Depends(require_admin)):
         """Read-only view of the active project schema (managed via project.yaml + mat-config)."""
         return {
             "dataset": dataset.name,
             "classes": list(dataset.default_classes or []),
-            "tagging_schema": get_tagging_schema(dataset),
+            "screening_schema": get_screening_schema(dataset),
+            "review_reasons": get_review_reasons(dataset),
         }
 
     @app.get("/api/admin/tags")
@@ -264,6 +642,9 @@ def create_app(
                     for lbl in labels
                     if lbl.get_attribute_value("status", "human") == "auto_unverified"
                 )
+            all_scr = sample[SCREENING_FIELD] or {}
+            my_scr = dict(all_scr.get(eid) or {}) if isinstance(all_scr, dict) else {}
+            rev = get_sample_review(sample, job_id, eid)
             items.append(
                 {
                     "id": sample.id,
@@ -271,12 +652,13 @@ def create_app(
                     "completed": completed,
                     "label_count": label_count,
                     "unverified_count": unverified_count,
-                    "tagging": dict(sample[TAGGING_FIELD] or {}),
+                    "screening": my_scr,
+                    "review_status": rev["status"] if rev else None,
                 }
             )
         return {
             "job": job,
-            "tagging_schema": job.get("tagging_schema") or get_tagging_schema(dataset),
+            "screening_schema": job.get("screening_schema") or get_screening_schema(dataset),
             "classes": job.get("classes") or list(dataset.default_classes or []),
             "samples": items,
         }
@@ -308,15 +690,18 @@ def create_app(
         elif task_type == "segm":
             items = get_sample_polylines(dataset, sample_id, eid, session_id=session_id)
 
+        all_scr = sample[SCREENING_FIELD] or {}
+        my_scr = dict(all_scr.get(eid) or {}) if isinstance(all_scr, dict) else {}
         return {
             "sample_id": sample.id,
             "filename": Path(sample.filepath).name,
             "task_type": task_type,
             "completed": is_sample_completed_for_job(sample, job, eid),
             "items": items,
-            "tagging": dict(sample[TAGGING_FIELD] or {}),
-            "tagging_schema": job.get("tagging_schema") or get_tagging_schema(dataset),
+            "screening": my_scr,
+            "screening_schema": job.get("screening_schema") or get_screening_schema(dataset),
             "classes": job.get("classes") or list(dataset.default_classes or []),
+            "review": get_sample_review(sample, job_id, eid),
         }
 
     @app.put("/api/jobs/{job_id}/samples/{sample_id}/annotations")
@@ -330,7 +715,7 @@ def create_app(
         _verify_sample_in_job(sample_id, job)
         task_type = job["task_type"]
         if task_type not in ("bbox", "segm"):
-            raise HTTPException(status_code=400, detail="This job is an image tagging job, not geometry annotation.")
+            raise HTTPException(status_code=400, detail="This job is an image screening job, not geometry annotation.")
         eid = user["username"]
         session_id = job.get("session_id")
         try:
@@ -342,18 +727,93 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, "count": len(payload.items)}
 
-    @app.put("/api/jobs/{job_id}/samples/{sample_id}/tagging")
-    def api_save_tagging(
+    @app.post("/api/jobs/{job_id}/samples/{sample_id}/autolabel")
+    def api_load_autolabels(
         job_id: str,
         sample_id: str,
-        payload: TaggingSavePayload,
+        payload: LoadAutoLabelsPayload,
+        user: dict[str, Any] = Depends(get_current_user),
+    ):
+        """Fetch model predictions for `sample_id` as `auto_unverified` items for the operator."""
+        job = _get_job_for_user(job_id, user)
+        sample = _verify_sample_in_job(sample_id, job)
+        task_type = job["task_type"]
+        if task_type not in ("bbox", "segm"):
+            raise HTTPException(
+                status_code=400, detail="Auto-labels are only supported for bbox and segm jobs."
+            )
+        allowed = list(job.get("autolabel_models") or [])
+        if payload.model_entity_id not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Model {payload.model_entity_id!r} is not enabled for this job.",
+            )
+
+        fields = get_entity_fields(dataset, task=task_type)
+        model_field = next(
+            (
+                fname
+                for fname, meta in fields.items()
+                if meta.get("entity_type") == "model"
+                and meta.get("entity_id") == payload.model_entity_id
+            ),
+            None,
+        )
+        if model_field is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Registered model field for {payload.model_entity_id!r} ({task_type}) not found.",
+            )
+
+        container = sample[model_field] if sample.has_field(model_field) else None
+        items: list[dict[str, Any]] = []
+        if container is not None:
+            if task_type == "bbox":
+                for det in container.detections:
+                    items.append(
+                        {
+                            "label": det.label,
+                            "bounding_box": [float(v) for v in det.bounding_box],
+                            "status": "auto_unverified",
+                            "model_name": det.get_attribute_value("model_name", None)
+                            or payload.model_entity_id,
+                            "confidence": float(det.confidence)
+                            if det.confidence is not None
+                            else None,
+                        }
+                    )
+            else:
+                for pl in container.polylines:
+                    items.append(
+                        {
+                            "label": pl.label,
+                            "points": [[[float(x), float(y)] for x, y in ring] for ring in pl.points],
+                            "status": "auto_unverified",
+                            "model_name": pl.get_attribute_value("model_name", None)
+                            or payload.model_entity_id,
+                            "confidence": float(pl.confidence)
+                            if pl.confidence is not None
+                            else None,
+                        }
+                    )
+        return {
+            "model_entity_id": payload.model_entity_id,
+            "count": len(items),
+            "items": items,
+        }
+
+    @app.put("/api/jobs/{job_id}/samples/{sample_id}/screening")
+    def api_save_screening(
+        job_id: str,
+        sample_id: str,
+        payload: ScreeningSavePayload,
         user: dict[str, Any] = Depends(get_current_user),
     ):
         job = _get_job_for_user(job_id, user)
         _verify_sample_in_job(sample_id, job)
-        if job["task_type"] != "tagging":
-            raise HTTPException(status_code=400, detail="This job is not an image tagging job.")
-        mark_tagging_completed(
+        if job["task_type"] != "screening":
+            raise HTTPException(status_code=400, detail="This job is not an image screening job.")
+        mark_screening_completed(
             dataset, sample_id, user["username"], payload.values, completed=payload.completed
         )
         return {"ok": True, "completed": payload.completed}
@@ -368,8 +828,8 @@ def create_app(
         job = _get_job_for_user(job_id, user)
         _verify_sample_in_job(sample_id, job)
         eid = user["username"]
-        if job["task_type"] == "tagging":
-            mark_tagging_completed(dataset, sample_id, eid, {}, completed=payload.completed)
+        if job["task_type"] == "screening":
+            mark_screening_completed(dataset, sample_id, eid, {}, completed=payload.completed)
             return {"ok": True, "completed": payload.completed}
 
         try:
@@ -384,16 +844,130 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"ok": True, "completed": payload.completed}
 
+    # --- Super-Annotator / Reviewer Endpoints ---
+    def _get_job_for_reviewer(job_id: str, user: dict[str, Any]) -> dict[str, Any]:
+        jobs = dict(dataset.info.get(JOBS_INFO_KEY, {}))
+        job = jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job {job_id!r} not found.")
+        reviewers = list(job.get("reviewer_ids") or [])
+        if user["role"] != "admin" and user["username"] not in reviewers:
+            raise HTTPException(status_code=403, detail="You are not assigned as a reviewer for this job.")
+        return dict(job)
+
+    @app.get("/api/reviews/jobs")
+    def api_review_jobs(user: dict[str, Any] = Depends(get_current_user)):
+        rid = None if user["role"] == "admin" else user["username"]
+        return {
+            "jobs": list_review_jobs(
+                dataset, reviewer_id=rid, exclude_entity_id=user["username"]
+            )
+        }
+
+    @app.get("/api/reviews/jobs/{job_id}/items")
+    def api_review_job_items(job_id: str, user: dict[str, Any] = Depends(get_current_user)):
+        job = _get_job_for_reviewer(job_id, user)
+        view = dataset.match_tags(job["job_tag"])
+        items: list[dict[str, Any]] = []
+        for sample in view:
+            for eid in job["entity_ids"]:
+                if eid == user["username"]:
+                    continue
+                done = is_sample_completed_for_job(sample, job, eid)
+                rev = get_sample_review(sample, job_id, eid)
+                if not done and rev is None:
+                    continue
+                items.append(
+                    {
+                        "sample_id": sample.id,
+                        "entity_id": eid,
+                        "filename": Path(sample.filepath).name,
+                        "completed": done,
+                        "review_status": rev["status"] if rev else None,
+                        "issue_count": len(rev.get("instance_issues") or {}) if rev else 0,
+                    }
+                )
+        return {
+            "job": job,
+            "review_reasons": get_review_reasons(dataset),
+            "items": items,
+        }
+
+    @app.get("/api/reviews/jobs/{job_id}/items/{sample_id}/{entity_id}")
+    def api_review_item_detail(
+        job_id: str,
+        sample_id: str,
+        entity_id: str,
+        user: dict[str, Any] = Depends(get_current_user),
+    ):
+        job = _get_job_for_reviewer(job_id, user)
+        if entity_id == user["username"]:
+            raise HTTPException(
+                status_code=403, detail="Reviewers cannot review their own annotations."
+            )
+        sample = _verify_sample_in_job(sample_id, job)
+        task_type = job["task_type"]
+        session_id = job.get("session_id")
+        labels: list[dict[str, Any]] = []
+        if task_type == "bbox":
+            labels = get_sample_detections(dataset, sample_id, entity_id, session_id=session_id)
+        elif task_type == "segm":
+            labels = get_sample_polylines(dataset, sample_id, entity_id, session_id=session_id)
+        all_scr = sample[SCREENING_FIELD] or {}
+        ent_scr = dict(all_scr.get(entity_id) or {}) if isinstance(all_scr, dict) else {}
+        return {
+            "sample_id": sample.id,
+            "entity_id": entity_id,
+            "filename": Path(sample.filepath).name,
+            "task_type": task_type,
+            "completed": is_sample_completed_for_job(sample, job, entity_id),
+            "items": labels,
+            "screening": ent_scr,
+            "screening_schema": job.get("screening_schema") or get_screening_schema(dataset),
+            "review": get_sample_review(sample, job_id, entity_id),
+            "review_reasons": get_review_reasons(dataset),
+        }
+
+    @app.put("/api/reviews/jobs/{job_id}/items/{sample_id}/{entity_id}")
+    def api_save_review_item(
+        job_id: str,
+        sample_id: str,
+        entity_id: str,
+        payload: ReviewSavePayload,
+        user: dict[str, Any] = Depends(get_current_user),
+    ):
+        job = _get_job_for_reviewer(job_id, user)
+        _verify_sample_in_job(sample_id, job)
+        try:
+            rec = save_sample_review(
+                dataset,
+                sample_id,
+                job_id,
+                entity_id,
+                user["username"],
+                status=payload.status,
+                image_tags=payload.image_tags,
+                comment=payload.comment,
+                instance_issues=payload.instance_issues,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "review": rec}
+
     # --- Static Frontend ---
     if STATIC_DIR.is_dir():
+        @app.middleware("http")
+        async def _no_cache_static(request: Request, call_next):
+            response = await call_next(request)
+            if request.url.path == "/" or request.url.path.startswith("/static/"):
+                response.headers["Cache-Control"] = "no-store"
+            return response
+
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
         @app.get("/")
         def serve_index():
-            return FileResponse(
-                STATIC_DIR / "index.html",
-                headers={"Cache-Control": "no-store"},
-            )
+            return FileResponse(STATIC_DIR / "index.html")
 
     return app
 

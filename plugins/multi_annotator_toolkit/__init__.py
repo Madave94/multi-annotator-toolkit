@@ -1391,7 +1391,124 @@ class KaLOSPanel(foo.Panel):
         )
 
 
+class RegisterEntityField(foo.Operator):
+    """Adopt any native FiftyOne Detections/Polylines field as a MAT entity (for KαLOS & Auto-Labeling)."""
+
+    @property
+    def config(self):
+        return foo.OperatorConfig(
+            name="register_entity_field",
+            label="MAT: Register Entity Field (KαLOS / Auto-Label)",
+            description=(
+                "Stamp MAT provenance metadata & register a native FiftyOne Detections or "
+                "Polylines field (e.g. from dataset.apply_model) for KαLOS diagnostics and Auto-Labeling."
+            ),
+            dynamic=True,
+            **_OPERATOR_ICON_KWARGS,
+        )
+
+    def resolve_input(self, ctx):
+        import fiftyone as fo
+        from multi_annotator_toolkit.schema import get_entity_fields
+
+        inputs = types.Object()
+        schema = ctx.dataset.get_field_schema()
+        registered = get_entity_fields(ctx.dataset)
+        candidates = [
+            fname
+            for fname, field in sorted(schema.items())
+            if getattr(field, "document_type", None) in (fo.Detections, fo.Polylines)
+        ]
+        if not candidates:
+            inputs.view(
+                "notice",
+                types.Notice(
+                    label="No Detections or Polylines fields found",
+                    description="Run dataset.apply_model(...) or load labels first.",
+                ),
+            )
+            return types.Property(inputs)
+
+        field_dd = types.DropdownView()
+        for fname in candidates:
+            status = "registered" if fname in registered else "unregistered"
+            doc = getattr(schema[fname], "document_type", None)
+            kind = "bbox · Detections" if doc is fo.Detections else "segm · Polylines"
+            field_dd.add_choice(
+                fname,
+                label=fname,
+                description=f"{kind}  —  {status}",
+            )
+
+        inputs.enum(
+            "field_name",
+            candidates,
+            default=next((c for c in candidates if c not in registered), candidates[0]),
+            label="FiftyOne Label Field",
+            view=field_dd,
+            required=True,
+        )
+        type_dd = types.DropdownView()
+        type_dd.add_choice(
+            "model",
+            label="Model",
+            description="auto_unverified — usable for Auto-Labeling & KαLOS",
+        )
+        type_dd.add_choice(
+            "human",
+            label="Human",
+            description="verified — usable for KαLOS",
+        )
+        type_dd.add_choice(
+            "consensus",
+            label="Consensus",
+            description="derived — usable for KαLOS",
+        )
+        inputs.enum(
+            "entity_type",
+            ["model", "human", "consensus"],
+            default="model",
+            label="Entity Type",
+            view=type_dd,
+        )
+        inputs.str(
+            "entity_id",
+            default="",
+            label="Entity ID (optional — defaults to field name)",
+            required=False,
+        )
+        inputs.str(
+            "session_id",
+            default="",
+            label="Session ID (optional)",
+            required=False,
+        )
+        return types.Property(inputs, view=types.View(label="Register FiftyOne Field for MAT"))
+
+    def execute(self, ctx):
+        from multi_annotator_toolkit.schema import register_existing_field
+
+        return register_existing_field(
+            ctx.dataset,
+            ctx.params["field_name"],
+            entity_id=(ctx.params.get("entity_id") or "").strip() or None,
+            entity_type=ctx.params.get("entity_type", "model"),
+            session_id=(ctx.params.get("session_id") or "").strip() or None,
+        )
+
+    def resolve_output(self, ctx):
+        outputs = types.Object()
+        outputs.str("field_name", label="Field")
+        outputs.str("task", label="Task")
+        outputs.str("entity_id", label="Entity ID")
+        outputs.str("entity_type", label="Entity Type")
+        outputs.int("samples_updated", label="Samples Updated")
+        outputs.int("labels_stamped", label="Labels Stamped")
+        return types.Property(outputs, view=types.View(label="Registered Entity Field"))
+
+
 def register(plugin):
+    plugin.register(RegisterEntityField)
     plugin.register(RunPrincipledConfig)
     plugin.register(RunKaLOS)
     plugin.register(ExportKaLOSReport)

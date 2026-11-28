@@ -1,6 +1,6 @@
 [project]
 name = "multi-annotator-toolkit"
-version = "0.6.0"
+version = "0.6.2"
 description = "Annotator UI, auto-labeling review, and KαLOS consensus analysis built on FiftyOne."
 readme = "README.md"
 authors = [
@@ -27,6 +27,7 @@ dev = [
 [project.scripts]
 mat-config = "multi_annotator_toolkit.cli:config_main"
 mat-export = "multi_annotator_toolkit.cli:export_main"
+mat-import = "multi_annotator_toolkit.cli:import_main"
 mat-load-coco = "multi_annotator_toolkit.cli:load_coco_main"
 mat-analyze = "multi_annotator_toolkit.cli:analyze_main"
 mat-demo = "multi_annotator_toolkit.cli:demo_main"
