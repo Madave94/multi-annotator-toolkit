@@ -43,11 +43,17 @@ from multi_annotator_toolkit.kalos_adapter import (
     run_kalos_analysis,
     run_principled_configuration,
 )
-from multi_annotator_toolkit.project import (
-    apply_project_config,
+from multi_annotator_toolkit.backup import (
     export_project_coco,
     import_project_coco,
+)
+from multi_annotator_toolkit.project import (
+    apply_project_config,
     load_project_config,
+)
+from multi_annotator_toolkit.screening import (
+    analyze_screening,
+    export_screening_tables,
 )
 from multi_annotator_toolkit.schema import (
     ALL_STATUSES,
@@ -83,7 +89,9 @@ __all__ = [
     "SCREENING_SCHEMA_INFO_KEY",
     "VALID_TASKS",
     "VERIFIED_STATUSES",
+    "analyze_screening",
     "apply_project_config",
+    "export_screening_tables",
     "assign_entities",
     "create_job",
     "ensure_dataset_schema",

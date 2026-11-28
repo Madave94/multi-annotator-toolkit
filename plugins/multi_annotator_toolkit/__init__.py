@@ -28,6 +28,28 @@ from multi_annotator_toolkit.schema import (
     get_entity_fields,
 )
 
+def _load_plots():
+    import importlib.util
+
+    plots_path = Path(__file__).resolve().parent / "plots.py"
+    spec = importlib.util.spec_from_file_location("_mat_plugin_plots", plots_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_plots = _load_plots()
+PLOT_CONFIG = _plots.PLOT_CONFIG
+build_alpha_hist_figure = _plots.build_alpha_hist_figure
+build_collaboration_figure = _plots.build_collaboration_figure
+build_difficulty_figure = _plots.build_difficulty_figure
+build_lsa_figure = _plots.build_lsa_figure
+build_principled_figure = _plots.build_principled_figure
+build_principled_table_md = _plots.build_principled_table_md
+build_sessions_figure = _plots.build_sessions_figure
+build_vitality_figure = _plots.build_vitality_figure
+
 _ICON_DIR = Path(__file__).resolve().parent / "assets"
 _STATUS_ORDER = ["human", "auto_accepted", "auto_edited", "auto_unverified"]
 _DEFAULT_STATUSES = [s for s in _STATUS_ORDER if s in VERIFIED_STATUSES]
@@ -907,12 +929,6 @@ class KaLOSPanel(foo.Panel):
 
         controls.btn("refresh_btn", label="Refresh / Reset", on_click=self.on_reset)
 
-        plot_cfg = {"displayModeBar": False}
-        base_layout = {
-            "paper_bgcolor": "rgba(0,0,0,0)",
-            "plot_bgcolor": "rgba(0,0,0,0)",
-        }
-
         if mode == "principled":
             if not selected_cfg_task or selected_cfg_task not in configs:
                 panel.str(
@@ -925,73 +941,12 @@ class KaLOSPanel(foo.Panel):
             else:
                 cfg = configs[selected_cfg_task]
                 metrics = cfg["metrics"]
-                metric_names = sorted(
-                    metrics.keys(),
-                    key=lambda k: metrics[k]["ks_statistic"] or -1.0,
-                    reverse=True,
-                )
                 chosen = ctx.panel.state.selected_config_metric
                 if chosen not in metrics:
                     chosen = cfg["best_metric"]
-                m = metrics[chosen]
-
-                rows = [
-                    "| Metric | KS Statistic | τ* (Distance) | Recommended Similarity (1 − τ*) |",
-                    "|---|---:|---:|---:|",
-                ]
-                for name in metric_names:
-                    info = metrics[name]
-                    star = " ★" if name == cfg["best_metric"] else ""
-                    rows.append(
-                        f"| `{name}`{star} | `{info['ks_statistic']:.4f}` | "
-                        f"`{info['tau_star_distance']:.3f}` | **`{info['recommended_similarity_threshold']:.3f}`** |"
-                    )
-                panel.md("\n".join(rows), name="summary")
-
-                tau_d = m["tau_star_distance"]
-                panel.plot(
-                    "principled_plot",
-                    data=[
-                        {
-                            "name": f"Observed D_o (mean={m['mean_do']:.2f})",
-                            "type": "bar",
-                            "x": m["bin_centers"],
-                            "y": m["do_hist"],
-                            "opacity": 0.65,
-                            "marker": {"color": "#3B82F6"},
-                        },
-                        {
-                            "name": f"Expected D_e (mean={m['mean_de']:.2f})",
-                            "type": "bar",
-                            "x": m["bin_centers"],
-                            "y": m["de_hist"],
-                            "opacity": 0.65,
-                            "marker": {"color": "#F59E0B"},
-                        },
-                    ],
-                    layout={
-                        **base_layout,
-                        "height": 380,
-                        "title": {"text": f"Principled Config: {chosen} (KS = {m['ks_statistic']:.4f})"},
-                        "xaxis": {"title": "Disagreement Distance (1 − Similarity)", "range": [-0.02, 1.02]},
-                        "yaxis": {"title": "Relative Frequency"},
-                        "barmode": "overlay",
-                        "margin": {"l": 55, "r": 20, "t": 45, "b": 55},
-                        "legend": {"orientation": "h", "y": -0.22},
-                        "shapes": [
-                            {
-                                "type": "line",
-                                "x0": tau_d,
-                                "x1": tau_d,
-                                "y0": 0,
-                                "y1": 1,
-                                "yref": "paper",
-                                "line": {"color": "#10B981", "width": 3, "dash": "dash"},
-                            }
-                        ],
-                    },
-                    config=plot_cfg,
-                )
+                panel.md(build_principled_table_md(cfg), name="summary")
+                p_data, p_layout = build_principled_figure(chosen, metrics[chosen])
+                panel.plot("principled_plot", data=p_data, layout=p_layout, config=PLOT_CONFIG)
 
         elif not selected_run or selected_run not in runs:
             panel.str(
@@ -1029,35 +984,12 @@ class KaLOSPanel(foo.Panel):
                     "*Click any histogram bar or drag the slider below to filter the grid.*",
                     name="summary",
                 )
+                h_data, h_layout = build_alpha_hist_figure(selected_run, sel_vals, oth_vals)
                 panel.plot(
                     "alpha_histogram",
-                    data=[
-                        {
-                            "name": "Selected",
-                            "x": sel_vals,
-                            "type": "histogram",
-                            "marker": {"color": "#FF6D05"},
-                            "xbins": {"start": -1.0, "end": 1.0001, "size": 0.1},
-                        },
-                        {
-                            "name": "Outside Range",
-                            "x": oth_vals,
-                            "type": "histogram",
-                            "marker": {"color": "#6B7280"},
-                            "xbins": {"start": -1.0, "end": 1.0001, "size": 0.1},
-                        },
-                    ],
-                    layout={
-                        **base_layout,
-                        "height": 380,
-                        "title": {"text": f"Per-Image KαLOS α — {selected_run}"},
-                        "xaxis": {"title": "Vision Alpha (α)", "range": [-1.05, 1.05]},
-                        "yaxis": {"title": "Samples"},
-                        "barmode": "overlay",
-                        "margin": {"l": 55, "r": 20, "t": 45, "b": 55},
-                        "legend": {"orientation": "h", "y": -0.22},
-                    },
-                    config=plot_cfg,
+                    data=h_data,
+                    layout=h_layout,
+                    config=PLOT_CONFIG,
                     on_click=self.on_plot_click,
                 )
                 panel.view(
@@ -1074,47 +1006,20 @@ class KaLOSPanel(foo.Panel):
                 )
 
             elif mode == "difficulty":
-                mean_d = run_info.get("mean_difficulties") or {}
-                glob_d = run_info.get("global_difficulties") or {}
-                diffs = [(cls, val) for cls, val in mean_d.items() if val is not None]
-                diffs.sort(key=lambda kv: kv[1])
-                top = list(reversed(diffs[:25]))
                 panel.md(
                     f"{base_summary}  \n"
                     "*Click any class bar to filter the grid to samples containing that class.*",
                     name="summary",
                 )
+                d_data, d_layout = build_difficulty_figure(
+                    run_info.get("mean_difficulties") or {},
+                    run_info.get("global_difficulties") or {},
+                )
                 panel.plot(
                     "difficulty_plot",
-                    data=[
-                        {
-                            "name": "Mean Image α",
-                            "type": "bar",
-                            "orientation": "h",
-                            "y": [k for k, _ in top],
-                            "x": [v for _, v in top],
-                            "marker": {"color": "#3B82F6"},
-                        },
-                        {
-                            "name": "Global Dataset α",
-                            "type": "bar",
-                            "orientation": "h",
-                            "y": [k for k, _ in top],
-                            "x": [glob_d.get(k) for k, _ in top],
-                            "marker": {"color": "#F59E0B"},
-                        },
-                    ],
-                    layout={
-                        **base_layout,
-                        "barmode": "group",
-                        "height": max(360, 28 * len(top) + 95),
-                        "title": {"text": "Class Recognition Difficulty (Lowest 25 — Mean vs Global α)"},
-                        "xaxis": {"title": "Vision Alpha (α)", "range": [-1.05, 1.05]},
-                        "yaxis": {"automargin": True},
-                        "margin": {"l": 140, "r": 20, "t": 45, "b": 55},
-                        "legend": {"orientation": "h", "y": -0.15},
-                    },
-                    config=plot_cfg,
+                    data=d_data,
+                    layout=d_layout,
+                    config=PLOT_CONFIG,
                     on_click=self.on_plot_click,
                 )
 
@@ -1131,53 +1036,10 @@ class KaLOSPanel(foo.Panel):
                         ),
                     )
                 else:
-                    thrs = sorted(lsa_m.keys(), key=float)
-                    xs = [float(t) for t in thrs]
-                    ys_m = [lsa_m[t] for t in thrs]
-                    ys_g = [lsa_g.get(t) for t in thrs]
-                    base_tau = float(run_info["similarity_threshold"])
-                    panel.plot(
-                        "lsa_plot",
-                        data=[
-                            {
-                                "name": "Mean Image α",
-                                "type": "scatter",
-                                "mode": "lines+markers",
-                                "x": xs,
-                                "y": ys_m,
-                                "line": {"color": "#3B82F6", "width": 3},
-                            },
-                            {
-                                "name": "Global Dataset α",
-                                "type": "scatter",
-                                "mode": "lines+markers",
-                                "x": xs,
-                                "y": ys_g,
-                                "line": {"color": "#F59E0B", "width": 3, "dash": "dot"},
-                            },
-                        ],
-                        layout={
-                            **base_layout,
-                            "height": 380,
-                            "title": {"text": "Localization Sensitivity Analysis — α(τ)"},
-                            "xaxis": {"title": "Similarity Threshold (τ)", "range": [0.0, 1.02]},
-                            "yaxis": {"title": "Vision Alpha (α)", "range": [-1.05, 1.05]},
-                            "margin": {"l": 55, "r": 20, "t": 45, "b": 55},
-                            "legend": {"orientation": "h", "y": -0.22},
-                            "shapes": [
-                                {
-                                    "type": "line",
-                                    "x0": base_tau,
-                                    "x1": base_tau,
-                                    "y0": 0,
-                                    "y1": 1,
-                                    "yref": "paper",
-                                    "line": {"color": "#10B981", "width": 2, "dash": "dash"},
-                                }
-                            ],
-                        },
-                        config=plot_cfg,
+                    l_data, l_layout = build_lsa_figure(
+                        lsa_m, lsa_g, float(run_info["similarity_threshold"])
                     )
+                    panel.plot("lsa_plot", data=l_data, layout=l_layout, config=PLOT_CONFIG)
 
             elif mode == "vitality":
                 vits = [
@@ -1208,51 +1070,8 @@ class KaLOSPanel(foo.Panel):
                         ),
                     )
                 else:
-                    eids = [k for k, _ in vits]
-                    ys = [v for _, v in vits]
-                    cnts = [counts.get(k, 1) for k in eids]
-                    max_c = max(cnts) if cnts else 1
-                    sizes = [max(22, int((c / max_c) * 56)) for c in cnts]
-                    panel.plot(
-                        "vitality_plot",
-                        data=[
-                            {
-                                "type": "scatter",
-                                "mode": "markers+text",
-                                "x": eids,
-                                "y": ys,
-                                "text": [str(c) for c in cnts],
-                                "textposition": "middle center",
-                                "textfont": {"color": "#ffffff", "size": 12},
-                                "marker": {
-                                    "size": sizes,
-                                    "color": "#10B981",
-                                    "opacity": 0.85,
-                                    "line": {"width": 2, "color": "#065F46"},
-                                },
-                            }
-                        ],
-                        layout={
-                            **base_layout,
-                            "height": 380,
-                            "title": {"text": "Annotator Vitality (Bubble Size = Image Count)"},
-                            "xaxis": {"title": "Entity"},
-                            "yaxis": {"title": "Mean Vitality (Δα)"},
-                            "margin": {"l": 60, "r": 20, "t": 45, "b": 60},
-                            "shapes": [
-                                {
-                                    "type": "line",
-                                    "x0": 0,
-                                    "x1": 1,
-                                    "xref": "paper",
-                                    "y0": 0,
-                                    "y1": 0,
-                                    "line": {"color": "#9CA3AF", "width": 2, "dash": "dash"},
-                                }
-                            ],
-                        },
-                        config=plot_cfg,
-                    )
+                    v_data, v_layout = build_vitality_figure(vits, counts)
+                    panel.plot("vitality_plot", data=v_data, layout=v_layout, config=PLOT_CONFIG)
 
             elif mode == "collaboration":
                 panel.md(base_summary, name="summary")
@@ -1265,39 +1084,8 @@ class KaLOSPanel(foo.Panel):
                         ),
                     )
                 else:
-                    collab_key = (
-                        "global_collaboration_matrix"
-                        if agg_mode == "global"
-                        else "mean_collaboration_matrix"
-                    )
-                    collab = run_info.get(collab_key) or {}
-                    entities = sorted(
-                        set(run_info.get("entities", []))
-                        | set(collab.keys())
-                        | {e2 for row in collab.values() for e2 in row.keys()}
-                    )
-                    z = []
-                    text = []
-                    has_any_pair = False
-                    for e1 in entities:
-                        row_z = []
-                        row_t = []
-                        for e2 in entities:
-                            if e1 == e2:
-                                row_z.append(None)
-                                row_t.append("—")
-                            else:
-                                val = collab.get(e1, {}).get(e2)
-                                if val is None:
-                                    val = collab.get(e2, {}).get(e1)
-                                if val is not None:
-                                    has_any_pair = True
-                                row_z.append(val)
-                                row_t.append(f"{val:.3f}" if val is not None else "N/A")
-                        z.append(row_z)
-                        text.append(row_t)
-
-                    if not has_any_pair:
+                    collab_fig = build_collaboration_figure(run_info, agg_mode)
+                    if collab_fig is None:
                         panel.str(
                             "collab_notice",
                             view=types.Warning(
@@ -1306,30 +1094,8 @@ class KaLOSPanel(foo.Panel):
                             ),
                         )
                     else:
-                        label_txt = "Global α" if agg_mode == "global" else "Mean α"
-                        panel.plot(
-                            "collab_plot",
-                            data=[
-                                {
-                                    "type": "heatmap",
-                                    "x": entities,
-                                    "y": entities,
-                                    "z": z,
-                                    "text": text,
-                                    "texttemplate": "%{text}",
-                                    "zmin": -1.0,
-                                    "zmax": 1.0,
-                                    "colorscale": "RdYlGn",
-                                }
-                            ],
-                            layout={
-                                **base_layout,
-                                "height": 380,
-                                "title": {"text": f"Pairwise Collaboration Matrix ({label_txt})"},
-                                "margin": {"l": 80, "r": 40, "t": 45, "b": 70},
-                            },
-                            config=plot_cfg,
-                        )
+                        c_data, c_layout = collab_fig
+                        panel.plot("collab_plot", data=c_data, layout=c_layout, config=PLOT_CONFIG)
 
             elif mode == "sessions":
                 sess = run_info.get("session_iaa") or {}
@@ -1344,42 +1110,8 @@ class KaLOSPanel(foo.Panel):
                         ),
                     )
                 else:
-                    traces = []
-                    if sess:
-                        s_keys = sorted(sess.keys())
-                        traces.append(
-                            {
-                                "name": "Tier 2: Per-Session Inter-IAA",
-                                "type": "bar",
-                                "x": [f"Session {k}" for k in s_keys],
-                                "y": [sess[k] for k in s_keys],
-                                "marker": {"color": "#3B82F6"},
-                            }
-                        )
-                    if intra:
-                        i_keys = sorted(intra.keys())
-                        traces.append(
-                            {
-                                "name": "Tier 3: Entity Intra-IAA (Self-Consistency)",
-                                "type": "bar",
-                                "x": i_keys,
-                                "y": [intra[k] for k in i_keys],
-                                "marker": {"color": "#10B981"},
-                            }
-                        )
-                    panel.plot(
-                        "sessions_plot",
-                        data=traces,
-                        layout={
-                            **base_layout,
-                            "height": 380,
-                            "title": {"text": "3-Tier Session Inter-IAA & Entity Self-Consistency"},
-                            "yaxis": {"title": "Mean α", "range": [-1.05, 1.05]},
-                            "margin": {"l": 55, "r": 20, "t": 45, "b": 60},
-                            "legend": {"orientation": "h", "y": -0.22},
-                        },
-                        config=plot_cfg,
-                    )
+                    s_data, s_layout = build_sessions_figure(sess, intra)
+                    panel.plot("sessions_plot", data=s_data, layout=s_layout, config=PLOT_CONFIG)
 
         return types.Property(
             panel,
@@ -1507,8 +1239,124 @@ class RegisterEntityField(foo.Operator):
         return types.Property(outputs, view=types.View(label="Registered Entity Field"))
 
 
+class ScreeningDiagnostics(foo.Operator):
+    """Analyze Quality Screening agreement (Krippendorff's α), filter disagreed images, and export CSVs."""
+
+    @property
+    def config(self):
+        return foo.OperatorConfig(
+            name="screening_diagnostics",
+            label="MAT: Screening Diagnostics & Export",
+            description=(
+                "Compute per-attribute Quality Screening agreement (exact % and Krippendorff's α), "
+                "filter the FiftyOne grid to disagreed images, or export tidy CSV/JSON tables."
+            ),
+            dynamic=True,
+            **_OPERATOR_ICON_KWARGS,
+        )
+
+    def resolve_input(self, ctx):
+        inputs = types.Object()
+        action_dd = types.DropdownView()
+        action_dd.add_choice(
+            "summary",
+            label="Show Agreement Summary",
+            description="Compute per-attribute exact agreement & Krippendorff's α",
+        )
+        action_dd.add_choice(
+            "filter_disagreed",
+            label="Filter Grid to Disagreed Images",
+            description="Show only images where screeners disagreed on at least one attribute",
+        )
+        action_dd.add_choice(
+            "export",
+            label="Export Screening CSVs & Summary JSON",
+            description="Write screening_long.csv, screening_consensus.csv, and screening_summary.json",
+        )
+        inputs.enum(
+            "action",
+            ["summary", "filter_disagreed", "export"],
+            default="summary",
+            label="Action",
+            view=action_dd,
+            required=True,
+        )
+        if ctx.params.get("action") == "export":
+            inputs.str(
+                "output_dir",
+                default="./screening_report",
+                label="Output Directory",
+                required=True,
+            )
+        return types.Property(inputs, view=types.View(label="Quality Screening Diagnostics & Export"))
+
+    def execute(self, ctx):
+        from multi_annotator_toolkit.screening import analyze_screening, export_screening_tables
+
+        action = ctx.params.get("action", "summary")
+        if action == "export":
+            res = export_screening_tables(ctx.dataset, ctx.params["output_dir"])
+            summary = res["summary"]
+            files_md = (
+                f"\n\n**Exported files:**\n"
+                f"- Long CSV: `{res['long_csv']}`\n"
+                f"- Consensus CSV: `{res['consensus_csv']}`\n"
+                f"- Summary JSON: `{res['summary_json']}`"
+            )
+        else:
+            summary = analyze_screening(ctx.dataset)
+            files_md = ""
+
+        if action == "filter_disagreed":
+            dis_ids = summary["disagreed_sample_ids"]
+            view = ctx.dataset.select(dis_ids) if dis_ids else ctx.dataset.limit(0)
+            ctx.ops.set_view(view)
+
+        rows = [
+            "| Attribute | Type | Screened | Multi-Screened | Exact Agreement | Krippendorff α |",
+            "|---|---|---:|---:|---:|---:|",
+        ]
+        for key, info in summary["attributes"].items():
+            exact_s = f"{info['exact_agreement'] * 100:.1f}%" if info["exact_agreement"] is not None else "—"
+            alpha_s = f"{info['krippendorff_alpha']:.4f}" if info["krippendorff_alpha"] is not None else "—"
+            rows.append(
+                f"| `{key}` | `{info['type']}` | {info['screened_images']} | "
+                f"{info['multi_screened_images']} | {exact_s} | {alpha_s} |"
+            )
+
+        ent_rows = []
+        if summary["entities"]:
+            ent_rows.append("\n**Per-Screener Summary:**\n")
+            ent_rows.append("| Screener | Screened Images | Off-Consensus Rate |")
+            ent_rows.append("|---|---:|---:|")
+            for eid, einfo in summary["entities"].items():
+                rate_s = (
+                    f"{einfo['off_consensus_rate'] * 100:.1f}%"
+                    if einfo["off_consensus_rate"] is not None
+                    else "—"
+                )
+                ent_rows.append(f"| `{eid}` | {einfo['screened_images']} | {rate_s} |")
+
+        header = (
+            f"**Dataset:** `{summary['dataset']}` | **Screened:** `{summary['screened_images']}/{summary['total_images']}` | "
+            f"**Disagreed:** `{summary['disagreed_images']}`\n\n"
+        )
+        report_md = header + "\n".join(rows) + ("\n" + "\n".join(ent_rows) if ent_rows else "") + files_md
+        return {
+            "report_md": report_md,
+            "screened_images": summary["screened_images"],
+            "disagreed_images": summary["disagreed_images"],
+        }
+
+    def resolve_output(self, ctx):
+        outputs = types.Object()
+        outputs.str("report_md", label="Screening Diagnostics", view=types.MarkdownView())
+        return types.Property(outputs, view=types.View(label="Quality Screening Report"))
+
+
 def register(plugin):
     plugin.register(RegisterEntityField)
+    plugin.register(ScreeningDiagnostics)
     plugin.register(RunPrincipledConfig)
     plugin.register(RunKaLOS)
     plugin.register(ExportKaLOSReport)

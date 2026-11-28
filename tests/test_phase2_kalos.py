@@ -167,6 +167,7 @@ def test_fiftyone_plugin_loads_cleanly():
         assert mat is not None
         assert set(mat.operators) == {
             "register_entity_field",
+            "screening_diagnostics",
             "run_principled_config",
             "run_kalos",
             "export_kalos_report",

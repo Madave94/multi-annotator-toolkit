@@ -2,135 +2,103 @@
 
 Real-world visual data is ambiguous, and relying on a single annotator hides errors, subjectivity, and disagreement in your dataset.
 
-The **Multi-Annotator Toolkit** is designed to support multi-annotator workflows from data screening to quality analysis. Built on top of [FiftyOne](https://github.com/voxel51/fiftyone), it adds what is missing for multi-annotator projects: interactive inspection of multi-annotated data and a lightweight annotation pipeline supporting both pure-human and model-assisted labeling. Everything else — browsing, filtering, and managing your datasets — is handled natively by FiftyOne itself.
+The **Multi-Annotator Toolkit** supports multi-annotator projects from initial data selection to agreement analysis. Built on top of [FiftyOne](https://github.com/voxel51/fiftyone), it adds interactive agreement diagnostics ([KαLOS](https://github.com/Madave94/kalos)) and a lightweight web interface for human labeling, model-assisted labeling, and quality review. Everything else — browsing, filtering, model inference, and dataset management — stays natively in FiftyOne.
 
 <p align="center">
   <img src="assets/teaser_noise.png" alt="Noisy Labels" width="300">
 </p>
 
-## How It Is Organized
+## Workflows & Feature Guides
 
-To keep each step simple and avoid overlapping responsibilities, the toolkit splits work across three focused interfaces sharing one dataset:
+Start with either **core workflow**, then add optional capabilities on demand:
 
-- **Command Line** — Setting up projects (`project.yaml`), adding images or existing labels, and exporting datasets.
-- **FiftyOne App (Researcher / Admin)** — Pure exploration & diagnostics: browsing visually, tagging subsets natively, and measuring agreement with [KαLOS](https://github.com/Madave94/kalos).
-- **Annotator UI (Operators & Admin)** — All people and job operations (managing users, creating jobs from folder trees, FiftyOne tags, and quality screening attributes, tracking progress) plus distraction-free workspaces for quality screening, bounding boxes, polygons, and auto-label review.
+### Core Workflows
+- **[a) Diagnostics of Existing Datasets](docs/01_diagnostics.md)** — Bring in existing multi-annotator labels or native FiftyOne predictions, find suitable agreement settings, and uncover hard classes, ambiguous images, and rater reliability.
+- **[b) Simple Data Creation](docs/02_simple_creation.md)** — Minimal human labeling loop: define your classes, assign images to annotators, collect independent bounding boxes or polygons, and export the results.
 
-## Supported Workflows
+### Optional Additive Features
 
-1. **[Diagnostics of Existing Datasets](#diagnostics-of-existing-datasets)** — Uncover where annotators or models disagree on an existing multi-annotated dataset, pinpointing hard classes, ambiguous images, and rater reliability with [KαLOS](https://github.com/Madave94/kalos).
-2. **[Creating New Datasets: Image Selection & Super-Annotator Workflow](#creating-new-datasets-super-annotator)** — Rapidly screen raw image collections to select what is worth labeling, then pair model pre-labels with human accept/edit/reject review to scale dataset creation without losing quality control.
-3. **[Creating New Datasets: Simple Annotation Workflow](#creating-new-datasets-simple-annotation)** — Collect independent, unbiased bounding boxes or polygons from multiple human annotators through a distraction-free web UI with assigned job queues.
+| Feature | What It Adds to Your Workflow | Guide |
+|---|---|---|
+| **c) Quality Screening** | Image-level quality screening before labeling, filter/triage images to be used for annotation | [docs/03_quality_screening.md](docs/03_quality_screening.md) |
+| **d) Super-Annotator Review** | Dedicated review loop where senior reviewers approve or reject annotations with structured feedback | [docs/04_super_annotator.md](docs/04_super_annotator.md) |
+| **e) Filtering & Job Management** | Fine-grained selection to choose images for annotation and screening based on annotation coverage, FiftyOne tags, or screening consensus; edit or safely remove jobs | [docs/05_filtering_and_jobs.md](docs/05_filtering_and_jobs.md) |
+| **f) Model-Assisted Auto-Labeling** | Run models natively in FiftyOne to provide label suggestions to raters, expose predictions to annotators on demand, and compare models against humans | [docs/06_auto_labeling.md](docs/06_auto_labeling.md) |
+| **g) Multi-Session Studies** | Organize repeated annotation rounds to measure both inter-annotator and intra-annotator consistency over time | [docs/07_sessions.md](docs/07_sessions.md) |
 
 ---
 
-## Installation & Demo Run
+## How It Is Organized
 
-<details>
-<summary><strong>Install with <code>uv</code> and launch the built-in demo</strong></summary>
+Work is split across three focused interfaces sharing **one persistent dataset**:
 
-### 1. Install
+- **Command Line** — Setting up a project, importing existing datasets, and backing up or combining project datasets.
+- **FiftyOne App (Researcher / Admin)** — Visual exploration, subset tagging, running models, and measuring agreement across annotators, models, and quality screenings.
+- **Annotator & Admin UI (Operators & Admin)** — Lightweight web app for managing annotators, sessions, and jobs, paired with distraction-free workspaces for image screening, bounding boxes, polygons, auto-label review, and quality control.
+
+---
+
+## Installation
+
+### Diagnostics Only (FiftyOne Plugin — without the Annotator UI)
+For existing [FiftyOne](https://docs.voxel51.com/getting_started/install.html) (`>= 1.22.0`) users who want to analyze agreement on existing datasets ([Diagnostics Workflow](docs/01_diagnostics.md)):
+```bash
+fiftyone plugins download https://github.com/Madave94/multi-annotator-toolkit
+fiftyone plugins requirements @madave94/multi_annotator_toolkit --install
+```
+
+### Full Toolkit (CLI + Online Annotator & Admin UI + Demo)
+Installs FiftyOne, KαLOS, the CLI, and the online Annotator UI automatically via [uv](https://docs.astral.sh/uv/) ([Simple Data Creation](docs/02_simple_creation.md)):
 ```bash
 git clone https://github.com/Madave94/multi-annotator-toolkit.git
 cd multi-annotator-toolkit
 uv sync
 ```
 
-### 2. Try the Analysis Demo in FiftyOne
-Generates a small synthetic multi-annotator dataset (`alvin`, `simon`, `theodore`, plus an auto-labeler `model_yolo`) and launches FiftyOne with the KαLOS plugin enabled:
+<details>
+<summary><strong>Quick Demo Run (FiftyOne + Annotator UI)</strong></summary>
+
 ```bash
+# 1. Build a small synthetic demo dataset and launch FiftyOne
 uv run mat-demo --launch
-```
 
-*(For the multi-session variant with Sessions 1 & 2, run `uv run mat-demo --dataset mat_demo_sessions --sessions --launch`.)*
-
-### 3. Try the Online Annotator UI
-Create an admin account and an operator account, then start the lightweight web app:
-```bash
+# 2. Create an admin & annotator account and launch the online Annotator UI
 uv run mat-admin create-user --username admin --password admin --role admin
 uv run mat-admin create-user --username dave --password dave --role annotator
 uv run mat-annotate --dataset mat_demo --port 8000
 ```
-Open `http://127.0.0.1:8000` in your browser to explore the Admin view (`admin`) and the Triage, Bounding Box, and Polygon workspaces (`dave`).
+*(For the multi-session demo, run `uv run mat-demo --dataset mat_demo_sessions --sessions --launch`.)*
 
 </details>
 
 ---
 
-<a id="diagnostics-of-existing-datasets"></a>
-<details>
-<summary><strong>1. Diagnostics of Existing Datasets</strong></summary>
-
-Load an existing multi-annotated COCO JSON (e.g., an LVIS double-annotated subset or your own multi-rater export) and inspect agreement interactively in FiftyOne:
-
-```bash
-uv run mat-load-coco --dataset my_dataset \
-  --labels /path/to/multi_entity_coco.json \
-  --images /path/to/images --reset
-
-uv run mat-analyze --dataset my_dataset
-```
-
-Inside FiftyOne (press `` ` `` to open the operator menu):
-1. **Run KαLOS Principled Configuration ($\tau^*$)** to compare localization metrics and derive the optimal threshold.
-2. **Run KαLOS IAA Analysis** (choose *Traceable* vs. *Generic/Anonymous* raters, entity scope, and optional LSA / session tiers).
-3. Open the **KαLOS Diagnostics** panel to filter images by agreement, inspect hard classes, vitality bubbles, and pairwise collaboration — or export CSV/JSON summaries via **Export KαLOS Report**.
-
-</details>
-
-<a id="creating-new-datasets-super-annotator"></a>
-<details>
-<summary><strong>2. Creating New Datasets: Image Selection &amp; Super-Annotator Workflow</strong></summary>
-
-*(Walkthrough & screenshots coming next.)*
-
-</details>
-
-<a id="creating-new-datasets-simple-annotation"></a>
-<details>
-<summary><strong>3. Creating New Datasets: Simple Annotation Workflow</strong></summary>
-
-*(Walkthrough & screenshots coming next.)*
-
-</details>
-
-<a id="server-deployment"></a>
 <details>
 <summary><strong>Server / Production Deployment (Online Annotators + Private Admin via SSH)</strong></summary>
 
-Both interfaces share one persistent FiftyOne dataset on a single Linux server, while keeping FiftyOne completely private:
+Both interfaces share one persistent FiftyOne dataset on a single Linux server while keeping FiftyOne private:
 
-- **Operators (Online via HTTPS):**
-  Run the Annotator UI bound to localhost with secure cookies behind an HTTPS reverse proxy (e.g., Caddy or nginx):
+- **Operators (Online via HTTPS):** Run the Annotator UI bound to localhost behind an HTTPS reverse proxy (Caddy/nginx):
   ```bash
   export MAT_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
   uv run mat-annotate --dataset my_project --host 127.0.0.1 --port 8000 --secure-cookie
   ```
-  Annotators log in through the browser (`https://your-domain`) and only see their own assigned jobs and labels.
-
-- **Admin / Researcher (Private via SSH Tunnel + Admin Tab):**
-  - Manage user accounts and monitor job progress in the **Admin** tab of the Annotator UI (bootstrapped once with `uv run mat-admin create-user --username admin --password <pw> --role admin`).
-  - Explore data, assign jobs from filtered views, and run KαLOS diagnostics privately over an SSH tunnel — FiftyOne is never exposed publicly:
-    ```bash
-    # On the server:
-    uv run mat-analyze --dataset my_project --port 5151 --remote
-
-    # On your local machine:
-    ssh -L 5151:127.0.0.1:5151 user@your-server
-    # Then open http://127.0.0.1:5151
-    ```
+- **Admin / Researcher (Private via SSH Tunnel):**
+  ```bash
+  # On the server:
+  uv run mat-analyze --dataset my_project --port 5151 --remote
+  # Locally:
+  ssh -L 5151:127.0.0.1:5151 user@your-server
+  ```
 
 </details>
-
----
 
 <details>
 <summary><strong>Legacy Version (WACV 2025 Paper — <code>v0.5.5</code>)</strong></summary>
 
-The earlier `v0.5.5` release was built with a different goal: studying the impact of noisy labels in research datasets (mmAP convergence and variation analysis). Starting with `v0.6.0`, the toolkit shifts away from that purely exploratory scope toward a practical, applied multi-annotator workflow.
+The earlier `v0.5.5` release focused on mmAP convergence and variation analysis for the WACV 2025 paper. Starting with `v0.6.0`, the toolkit shifts toward practical, applied multi-annotator workflows and KαLOS.
 
-If you are looking to reproduce the WACV 2025 paper, `v0.5.5` remains available via:
-
+To reproduce the WACV 2025 paper:
 ```bash
 fiftyone plugins download Madave94/multi-annotator-toolkit/v0.5.5
 ```

@@ -8,14 +8,14 @@ from pathlib import Path
 
 import fiftyone as fo
 
-from multi_annotator_toolkit.demo import build_mini_dataset, build_mini_session_dataset
-from multi_annotator_toolkit.io_coco import import_coco
-from multi_annotator_toolkit.project import (
+from multi_annotator_toolkit.backup import (
     VALID_CONFLICT_POLICIES,
-    apply_project_config,
     export_project_coco,
     import_project_coco,
 )
+from multi_annotator_toolkit.demo import build_mini_dataset, build_mini_session_dataset
+from multi_annotator_toolkit.io_coco import import_coco
+from multi_annotator_toolkit.project import apply_project_config
 from multi_annotator_toolkit.schema import get_or_create_dataset
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

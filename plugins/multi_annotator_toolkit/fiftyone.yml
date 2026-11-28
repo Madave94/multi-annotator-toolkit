@@ -9,6 +9,7 @@ fiftyone:
   version: ">=1.22.0"
 operators:
   - register_entity_field
+  - screening_diagnostics
   - run_principled_config
   - run_kalos
   - export_kalos_report
