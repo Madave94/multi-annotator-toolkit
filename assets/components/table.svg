@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   version="1.1"
+   viewBox="0 0 239.46623 208.54262"
+   fill="none"
+   stroke="none"
+   stroke-linecap="square"
+   stroke-miterlimit="10"
+   id="svg10"
+   sodipodi:docname="CISOL-Paper (4).svg"
+   width="239.46623"
+   height="208.54262"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <defs
+     id="defs10" />
+  <sodipodi:namedview
+     id="namedview10"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1">
+    <inkscape:page
+       x="0"
+       y="0"
+       width="239.46623"
+       height="208.54262"
+       id="page2"
+       margin="0"
+       bleed="0" />
+  </sodipodi:namedview>
+  <g
+     transform="matrix(0.46447454,0,0,0.46447454,-130.36842,-258.40466)"
+     id="g8">
+    <clipPath
+       id="h2223abdc30d39b13_14_0.3">
+      <path
+         d="M 0,0 H 512 V 512 H 0 Z"
+         clip-rule="evenodd"
+         id="path8" />
+    </clipPath>
+    <path
+       style="fill:#3d454b;stroke:none"
+       d="m 324.56128,557.31675 c -5.52315,0.86261 -11.04307,2.24799 -16,4.88425 -30.21805,16.07092 -26,48.66403 -26,77.67669 v 250 c 0,29.17734 -8.70399,74.07193 11.32561,97.99924 14.38868,17.18867 34.21446,17.00077 54.67439,17.00077 h 61 233 73 c 13.37616,0 27.87064,1.5812 41,-1.2106 42.76654,-9.09398 38,-53.21446 38,-86.78941 v -249 c 0,-29.05688 8.59973,-73.00241 -13.09335,-95.98535 -14.29801,-15.14813 -32.64884,-15.01465 -51.90665,-15.01465 h -66 -227 -74 c -12.35773,0 -25.78111,-1.4693 -38,0.43906 m 182,127.56094 v 96 h -160 v -96 h 160 m 224,0 v 96 h -160 v -96 h 160 m -224,160 v 96 h -160 v -96 h 160 m 224,0 v 96 h -160 v -96 z"
+       id="path11" />
+  </g>
+</svg>

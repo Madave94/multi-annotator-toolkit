@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="85.035622mm"
+   height="97.588997mm"
+   viewBox="0 0 85.035621 97.588996"
+   version="1.1"
+   id="svg1"
+   inkscape:export-filename="rater.svg"
+   inkscape:export-xdpi="96"
+   inkscape:export-ydpi="96"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm">
+    <inkscape:page
+       x="0"
+       y="0"
+       width="85.035622"
+       height="97.588997"
+       id="page2"
+       margin="0"
+       bleed="0" />
+  </sodipodi:namedview>
+  <defs
+     id="defs1" />
+  <g
+     inkscape:label="Layer 1"
+     inkscape:groupmode="layer"
+     id="layer1"
+     transform="translate(-37.560091,-136.29773)">
+    <g
+       transform="matrix(0.16536458,0,0,0.16536458,63.5,29.104167)"
+       id="g6">
+      <clipPath
+         id="clipPath1">
+        <path
+           d="M 0,0 H 640 V 512 H 0 Z"
+           clip-rule="evenodd"
+           id="path1" />
+      </clipPath>
+      <g
+         transform="matrix(1.1475439,0,0,1.1475393,357.8569,165.21575)"
+         id="g4">
+        <clipPath
+           id="clipPath1-6">
+          <path
+             d="M 0,0 H 448 V 512 H 0 Z"
+             clip-rule="evenodd"
+             id="path1-2" />
+        </clipPath>
+        <path
+           style="fill:#b5854a;fill-opacity:1;stroke:none"
+           d="m -230.4276,421.77149 c -36.01405,4.72861 -67.19669,15.98798 -91.69984,44.57563 -45.26436,52.80957 -37.76178,135.73373 14.69984,180.69986 27.47798,23.55203 64.4635,33.267 100,29.01465 62.82623,-7.51792 110.992284,-63.90885 110.992284,-126.71451 0,-67.8682 -62.391114,-136.97681 -133.992284,-127.57563 m -90,288.00001 c -16.51087,2.16791 -32.55844,3.93109 -48,10.88733 -54.20536,24.41894 -80,76.50906 -80,133.68829 0,27.30664 -3.18291,56.42917 24,72.5463 12.59467,7.46755 26.93447,6.4537 41,6.4537 h 65 185 c 29.44232,0 63.025574,4.50476 92.000004,-0.61496 34.2480502,-6.05154 41.00000024,-34.52295 41.00000024,-64.38504 0,-48.60046 -7.67239004,-93.43744 -47.00000024,-126.7037 -27.07162,-22.89921 -67.125404,-37.25821 -103.000004,-32.08643 -8.50891,1.22665 -16.6687,6.35709 -25,8.63812 -19.22165,5.2627 -38.08328,7.62528 -58,7.13736 -30.08879,-0.73718 -57.13385,-19.48245 -87,-15.56097 z"
+           id="path2" />
+      </g>
+    </g>
+  </g>
+</svg>
