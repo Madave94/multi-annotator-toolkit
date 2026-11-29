@@ -80,7 +80,7 @@ To save numerical summaries for papers or reports, press `` ` `` and run **`Expo
 
 ---
 
-## Next Steps
+## Other Features
 
-- Want to **create a new multi-annotated dataset** from scratch? Continue to **[b) Simple Data Creation](02_simple_creation.md)**.
-- Already running multi-round studies? See **[g) Multi-Session Studies](07_sessions.md)**.
+- Want to **create a new multi-annotated dataset** from scratch? See **[b) Simple Data Creation](02_simple_creation.md)**.
+- Running repeated annotation rounds over time? See **[g) Multi-Session Studies](07_sessions.md)**.

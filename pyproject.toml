@@ -1,6 +1,6 @@
 [project]
 name = "multi-annotator-toolkit"
-version = "0.6.4"
+version = "0.6.5"
 description = "Annotator UI, auto-labeling review, and KαLOS consensus analysis built on FiftyOne."
 readme = "README.md"
 authors = [
