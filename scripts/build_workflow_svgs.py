@@ -44,6 +44,9 @@ LEGEND_CATALOG: dict[str, tuple[str, float, float]] = {
     "circle.svg": ("Repeat Loop", 30, 30),
     "cross_no.svg": ("Reject / Skip", 30, 30),
     "database.svg": ("Dataset", 28, 34),
+    "doc.svg": ("Draft Guidelines", 28, 34),
+    "doc+okay.svg": ("Final Guidelines", 32, 34),
+    "doc+search.svg": ("Refine Guidelines", 32, 34),
     "gear.svg": ("Config", 32, 32),
     "image+magnifier.svg": ("Inspect", 36, 32),
     "json_coco.svg": ("COCO JSON", 42, 26),
@@ -190,12 +193,18 @@ class WorkflowDiagram:
             items.append((fname, label_overrides.get(fname, default_lbl), iw, ih))
 
         if len(items) <= 6:
-            rows = [items]
-            leg_h = 66.0
+            n_rows = 1
+        elif len(items) <= 12:
+            n_rows = 2
         else:
-            mid = (len(items) + 1) // 2
-            rows = [items[:mid], items[mid:]]
-            leg_h = 122.0
+            n_rows = 3
+        rows: list[list[tuple[str, str, float, float]]] = []
+        start = 0
+        for r in range(n_rows):
+            size = (len(items) - start + (n_rows - r) - 1) // (n_rows - r)
+            rows.append(items[start : start + size])
+            start += size
+        leg_h = 66.0 if n_rows == 1 else (122.0 if n_rows == 2 else 178.0)
 
         # Adjust canvas height cleanly so 1-row and 2-row legends always have uniform bottom margin
         new_h = leg_y + leg_h + 18.0
@@ -953,6 +962,135 @@ def build_07_sessions() -> Path:
     return d.save(OUTPUT_DIR / "07_sessions.svg")
 
 
+def build_08_example_project() -> Path:
+    """Overarching Example Project: All Features End-to-End Campaign."""
+    d = WorkflowDiagram(1180, 820)
+
+    # 1. Top Phase Strip (5 overarching phases)
+    col_w, gap = 204, 30
+    xs = [20 + i * (col_w + gap) for i in range(5)]
+    ph_y, ph_h, sub_h = 20, 56, 36
+    phases = [
+        ("1. Problem & Draft", "Draft Guidelines", "Project Setup (b)", SECONDARY_C, SECONDARY_C),
+        ("2. Guideline Loops", "Pilot Screening (c)", "Pilot Labeling (a, b, g)", SECONDARY_C, SECONDARY),
+        ("3. Campaigns", "Full Screening (c, d, e)", "Full Labeling (b, d, e)", SECONDARY_C, SECONDARY),
+        ("4. Auto-Labeling", "Enough Data Gathered", "Model-Assisted (d, f)", SECONDARY, SECONDARY),
+        ("5. Audit & Release", "Final Diagnostics (a, g)", "Dataset Export (b, f)", PRIMARY, PRIMARY),
+    ]
+    for x, (title, sub1, sub2, b1, b2) in zip(xs, phases):
+        d.phase_header(x, ph_y, col_w, ph_h, title)
+        d.label_box(x, ph_y + 70, col_w, sub_h, sub1, border=b1)
+        d.label_box(x, ph_y + 118, col_w, sub_h, sub2, border=b2)
+    mid_ph = ph_y + ph_h / 2
+    for i in range(4):
+        d.arrow((xs[i] + col_w + 4, mid_ph), (xs[i + 1] - 4, mid_ph))
+
+    # 2. Expanded Overarching Campaign Map (y = 196 .. 680, h = 484)
+    py, ph = 196, 484
+
+    # --- Left Panel: Phase 1 — Problem Definition & Setup (Orange frame) ---
+    p1_x, p1_w = 20, 210
+    p1_cx = p1_x + p1_w / 2
+    d.box(p1_x, py, p1_w, ph, fill=BG0, stroke=SECONDARY_C)
+
+    d.box(p1_x + 14, py + 16, p1_w - 28, 206, fill=BG3)
+    d.place("admin.svg", p1_x + 32, py + 28, 52, 60)
+    d.place("doc.svg", p1_x + 118, py + 28, 52, 60)
+    d.label_box(p1_x + 22, py + 100, p1_w - 44, 108, "Define Task &\nDraft Screening /\nAnnotation\nGuidelines (v1)")
+
+    d.arrow((p1_cx, py + 222), (p1_cx, py + 256))
+
+    d.box(p1_x + 14, py + 262, p1_w - 28, 206, fill=BG2)
+    d.place("gear.svg", p1_x + 34, py + 278, 52, 52)
+    d.place("database.svg", p1_x + 118, py + 274, 52, 58)
+    d.label_box(p1_x + 22, py + 346, p1_w - 44, 108, "Setup project.yaml\n& Ingest Raw\nImages\n(Guide b)")
+
+    # --- Middle Wide Panel: Phases 2, 3 & 4 (Light Blue frame) ---
+    p2_x, p2_w = 258, 640
+    d.box(p2_x, py, p2_w, ph, fill=BG0, stroke=SECONDARY)
+
+    # Split arrow from Phase 1 into parallel Screening (top) & Annotation (bottom) tracks
+    d.arrow((p1_x + p1_w + 4, py + 365), (p2_x - 14, py + 365), (p2_x - 14, py + 120), (p2_x - 3, py + 120))
+    d.arrow((p1_x + p1_w + 4, py + 365), (p2_x - 14, py + 365), (p2_x - 14, py + 362), (p2_x - 3, py + 362))
+
+    # Track A (Top): Screening Guideline Loop -> Full Screening Campaign
+    t1_y, t_h = py + 16, 206
+    b2a_x, b2a_w = p2_x + 18, 210
+    d.box(b2a_x, t1_y, b2a_w, t_h, fill=BG3)
+    d.place("rater+tag.svg", b2a_x + 16, t1_y + 16, 62, 54)
+    d.place("circle.svg", b2a_x + 87, t1_y + 24, 36, 36)
+    d.place("doc+search.svg", b2a_x + 132, t1_y + 14, 60, 58)
+    d.label_box(b2a_x + 12, t1_y + 84, b2a_w - 24, 108, "Iterative Screening\nGuidelines +\nDiagnostics\n(Guides c, d)")
+
+    b3a_x, b3a_w = p2_x + 258, 178
+    d.arrow((b2a_x + b2a_w, t1_y + t_h / 2), (b3a_x - 4, t1_y + t_h / 2))
+    d.box(b3a_x, t1_y, b3a_w, t_h, fill=BG2)
+    d.place("doc+okay.svg", b3a_x + 22, t1_y + 14, 56, 58)
+    d.place("rater+tag.svg", b3a_x + 96, t1_y + 16, 62, 54)
+    d.label_box(b3a_x + 12, t1_y + 84, b3a_w - 24, 108, "Full Screening\nCampaign\n(Guides c, d, e)")
+
+    # Track B (Bottom): Annotation Guideline Loop -> Full Annotation Campaign
+    t2_y = py + 262
+    d.box(b2a_x, t2_y, b2a_w, t_h, fill=BG3)
+    d.place("rater+pen.svg", b2a_x + 16, t2_y + 16, 62, 54)
+    d.place("circle.svg", b2a_x + 87, t2_y + 24, 36, 36)
+    d.place("doc+search.svg", b2a_x + 132, t2_y + 14, 60, 58)
+    d.label_box(b2a_x + 12, t2_y + 84, b2a_w - 24, 108, "Iterative Annotation\nGuidelines +\nKαLOS (Guides a, b, g)")
+
+    d.arrow((b2a_x + b2a_w, t2_y + t_h / 2), (b3a_x - 4, t2_y + t_h / 2))
+    d.box(b3a_x, t2_y, b3a_w, t_h, fill=BG2)
+    d.place("doc+okay.svg", b3a_x + 22, t2_y + 14, 56, 58)
+    d.place("rater+pen.svg", b3a_x + 96, t2_y + 16, 62, 54)
+    d.label_box(b3a_x + 12, t2_y + 84, b3a_w - 24, 108, "Full Annotation\nCampaign\n(Guides b, d, e)")
+
+    # Screened usable images feed down from Full Screening -> Full Annotation
+    d.arrow((b3a_x + b3a_w / 2, t1_y + t_h), (b3a_x + b3a_w / 2, t2_y - 4))
+
+    # Phase 4 Box (Right side of middle panel): Model-Assisted Scaling
+    b4_x, b4_w = p2_x + 462, 160
+    b4_y, b4_h = py + 74, 336
+    d.arrow((b3a_x + b3a_w, t2_y + t_h / 2), (b4_x - 4, t2_y + t_h / 2))
+    d.box(b4_x, b4_y, b4_w, b4_h, fill=BG3)
+    d.place("gear.svg", b4_x + 20, b4_y + 20, 50, 50)
+    d.place("web_ui.svg", b4_x + 82, b4_y + 22, 62, 46)
+    d.place("reviewer.svg", b4_x + 54, b4_y + 84, 52, 60)
+    d.label_box(
+        b4_x + 12,
+        b4_y + 158,
+        b4_w - 24,
+        162,
+        "Enough Clean\nData Gathered\n→ Model-Assisted\nAuto-Labeling &\nReview\n(Guides d, e, f)",
+    )
+
+    # --- Right Panel: Phase 5 — Final Diagnostics & Release (Navy frame) ---
+    p3_x, p3_w = 926, 234
+    p3_cx = p3_x + p3_w / 2
+    d.box(p3_x, py, p3_w, ph, fill=BG0, stroke=PRIMARY)
+    d.arrow((p2_x + p2_w + 4, py + ph / 2), (p3_x - 3, py + ph / 2))
+
+    d.box(p3_x + 14, py + 16, p3_w - 28, 224, fill=BG2)
+    d.place("monitor+img.svg", p3_x + 26, py + 28, 70, 50)
+    d.place("kalos_agreement_dist_clean.svg", p3_x + 106, py + 24, 102, 62)
+    d.label_box(p3_x + 22, py + 100, p3_w - 44, 126, "Final Diagnostics\nHumans, Sessions\n& Models\n(Guides a, c, g)")
+
+    d.arrow((p3_cx, py + 240), (p3_cx, py + 272))
+
+    d.box(p3_x + 14, py + 278, p3_w - 28, 190, fill=BG3)
+    d.place("json_coco.svg", p3_x + 26, py + 298, 80, 48)
+    d.place("table.svg", p3_x + 132, py + 294, 58, 54)
+    d.label_box(p3_x + 22, py + 362, p3_w - 44, 92, "Dataset Release &\nBackup Export\n(Guides b, f)")
+
+    d.draw_auto_legend(
+        700,
+        overrides={
+            "gear.svg": "Config / Model",
+            "circle.svg": "Iterative Loop",
+            "table.svg": "Reports",
+        },
+    )
+    return d.save(OUTPUT_DIR / "08_example_project.svg")
+
+
 def main() -> None:
     builders = (
         build_01_diagnostics,
@@ -962,6 +1100,7 @@ def main() -> None:
         build_05_filtering_and_jobs,
         build_06_auto_labeling,
         build_07_sessions,
+        build_08_example_project,
     )
     for builder in builders:
         out = builder()

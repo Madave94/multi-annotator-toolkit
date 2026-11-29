@@ -26,6 +26,9 @@ Start with either **core workflow**, then add optional capabilities on demand:
 | **f) Model-Assisted Auto-Labeling** | Run models natively in FiftyOne to provide label suggestions to raters, expose predictions to annotators on demand, and compare models against humans | [docs/06_auto_labeling.md](docs/06_auto_labeling.md) |
 | **g) Multi-Session Studies** | Organize repeated annotation rounds to measure both inter-annotator and intra-annotator consistency over time | [docs/07_sessions.md](docs/07_sessions.md) |
 
+### Example Project — All Features
+- **[Full Campaign Walkthrough](docs/08_example_project.md)** — Zoom out to see how all features work together across a real-world dataset campaign: from problem definition and parallel guideline refinement (screening & annotation) to full campaigns, model-assisted auto-labeling once enough data is gathered, intermediate & final diagnostics, and dataset release.
+
 ---
 
 ## How It Is Organized
