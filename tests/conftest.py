@@ -144,6 +144,9 @@ def make_operator_ctx():
         def split_panel(self, name, layout=None):
             return self._rec("split_panel", name=name, layout=layout)
 
+        def open_panel(self, name, is_active=True, layout=None, state=None, **kw):
+            return self._rec("open_panel", name=name, is_active=is_active, layout=layout, state=state, **kw)
+
         def set_view(self, view=None):
             return self._rec("set_view", view=view)
 

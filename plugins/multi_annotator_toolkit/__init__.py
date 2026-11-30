@@ -604,6 +604,15 @@ class RunKaLOS(foo.Operator):
             f"KαLOS '{summary['run_key']}' finished: Mean α = {mean_str} ({summary['num_samples']} samples).",
             variant="success",
         )
+        yield ctx.ops.open_panel(
+            "kalos_panel",
+            is_active=True,
+            layout="horizontal",
+            state={
+                "view_mode": "alpha_hist",
+                "selected_run": summary["run_key"],
+            },
+        )
         return summary
 
 
