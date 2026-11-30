@@ -79,7 +79,7 @@ def analyze_main() -> None:
         dataset, port=args.port, address=args.address, remote=args.remote
     )
     try:
-        session.wait()
+        session.wait(-1)
     except KeyboardInterrupt:
         pass
     finally:
@@ -120,7 +120,7 @@ def demo_main() -> None:
             fo.config.plugins_dir = os.environ["FIFTYONE_PLUGINS_DIR"]
         session = fo.launch_app(dataset, port=args.port, remote=args.remote)
         try:
-            session.wait()
+            session.wait(-1)
         except KeyboardInterrupt:
             pass
         finally:

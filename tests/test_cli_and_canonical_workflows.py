@@ -578,8 +578,8 @@ def test_cli_admin_demo_analyze_and_annotate(mini_dataset, tmp_path, monkeypatch
     launched = []
 
     class _FakeSession:
-        def wait(self):
-            pass
+        def wait(self, wait=3):
+            assert wait < 0, "FiftyOne CLI should use wait(-1) so browser refreshes don't kill the server"
 
         def close(self):
             launched.append("closed")
