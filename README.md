@@ -8,6 +8,8 @@ The **Multi-Annotator Toolkit** supports multi-annotator projects from initial d
   <img src="assets/teaser_noise.png" alt="Noisy Labels" width="300">
 </p>
 
+https://github.com/user-attachments/assets/72984a62-b14e-467a-9e1e-fc22937a6b34
+
 ## Workflows & Feature Guides
 
 Start with either **core workflow**, then add optional capabilities on demand:
