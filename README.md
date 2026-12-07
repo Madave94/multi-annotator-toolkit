@@ -67,9 +67,9 @@ uv sync
 # 1. Build a small synthetic demo dataset and launch FiftyOne
 uv run mat-demo --launch
 
-# 2. Create an admin & annotator account and launch the online Annotator UI
+# 2. Create an admin & annotator account (matching a demo rater: alvin, simon, or theodore) and launch the UI
 uv run mat-admin create-user --username admin --password admin --role admin
-uv run mat-admin create-user --username dave --password dave --role annotator
+uv run mat-admin create-user --username alvin --password alvin --role annotator
 uv run mat-annotate --dataset mat_demo --port 8000
 ```
 *(For the multi-session demo, run `uv run mat-demo --dataset mat_demo_sessions --sessions --launch`.)*
@@ -79,22 +79,34 @@ uv run mat-annotate --dataset mat_demo --port 8000
 ---
 
 <details>
-<summary><strong>Server / Production Deployment (Online Annotators + Private Admin via SSH)</strong></summary>
+<summary><strong>Deployment Notes (Example Linux + HTTPS Setup)</strong></summary>
 
-Both interfaces share one persistent FiftyOne dataset on a single Linux server while keeping FiftyOne private:
+You can host the Annotator UI however fits your infrastructure (local network, lab VM, university server, or container). Two general guidelines apply to any online setup:
 
-- **Operators (Online via HTTPS):** Run the Annotator UI bound to localhost behind an HTTPS reverse proxy (Caddy/nginx):
+1. **Serve the Annotator UI behind HTTPS:** Bind `mat-annotate` to `127.0.0.1` with a persistent `MAT_SECRET_KEY` and `--secure-cookie`, and put your preferred HTTPS reverse proxy (e.g., Caddy, nginx, or Apache) in front of it.
+2. **Keep FiftyOne private:** Run `mat-analyze` on localhost only and access it over an SSH tunnel or VPN rather than exposing it publicly.
+
+**Example Linux setup (`systemd` + Caddy):**
+- **Annotator UI (`mat-annotate`):** Run as a `systemd` service under your existing non-root user (or a locked `--system` / `nologin` service account) so it starts on boot and shares the same FiftyOne database:
   ```bash
   export MAT_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-  uv run mat-annotate --dataset my_project --host 127.0.0.1 --port 8000 --secure-cookie
+  uv run mat-annotate --dataset my_project --users-db /path/to/users.db \
+    --host 127.0.0.1 --port 8000 --secure-cookie
   ```
-- **Admin / Researcher (Private via SSH Tunnel):**
+- **HTTPS reverse proxy (example `Caddyfile`):**
+  ```caddy
+  annotate.example.com {
+      reverse_proxy 127.0.0.1:8000
+  }
+  ```
+- **Private FiftyOne diagnostics (SSH tunnel):**
   ```bash
   # On the server:
   uv run mat-analyze --dataset my_project --port 5151 --remote
   # Locally:
-  ssh -L 5151:127.0.0.1:5151 user@your-server
+  ssh -L 5151:127.0.0.1:5151 <user>@<server>
   ```
+- **Periodic backups (optional):** Schedule `uv run mat-export --dataset my_project --out backup.json` via `cron` or a `systemd` timer.
 
 </details>
 
@@ -114,3 +126,7 @@ fiftyone plugins download Madave94/multi-annotator-toolkit/v0.5.5
 
 - **KαLOS (CVPR 2026):** Tschirschwitz, D. & Rodehorst, V. *"KαLOS finds Consensus: A Meta-Algorithm for Evaluating Inter-Annotator Agreement in Complex Vision Tasks"*, CVPR 2026. ([arXiv:2603.27197](https://arxiv.org/abs/2603.27197))
 - **Label Convergence (WACV 2025):** Tschirschwitz, D. & Rodehorst, V. *"Label Convergence: Defining an Upper Performance Bound in Object Recognition through Contradictory Annotations"*, WACV 2025. ([arXiv:2409.09412](https://arxiv.org/abs/2409.09412))
+
+## Funding
+
+Funded by the Deutsche Forschungsgemeinschaft (DFG, German Research Foundation) – 556314568.

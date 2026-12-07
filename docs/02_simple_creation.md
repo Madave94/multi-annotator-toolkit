@@ -34,7 +34,7 @@ classes:
 Create the dataset from the command line:
 
 ```bash
-uv run mat-config --dataset my_project --config project.yaml
+uv run mat-config --config project.yaml
 ```
 *(If you add more images or classes later, simply run the same command again — existing annotations are never overwritten.)*
 

@@ -51,7 +51,7 @@ Admins can monitor approved, rejected, and pending counts live under **Admin →
 
 ### 4. Customize Feedback Reasons *(Optional)*
 
-Default feedback chips are built in, or you can define your own in `project.yaml` and re-run `uv run mat-config --dataset my_project --config project.yaml`:
+Default feedback chips are built in, or you can define your own in `project.yaml` and re-run `uv run mat-config --config project.yaml`:
 
 ```yaml
 review_reasons:

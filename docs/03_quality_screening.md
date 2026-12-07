@@ -55,7 +55,7 @@ screening_schema:
 Sync the updated config to your dataset:
 
 ```bash
-uv run mat-config --dataset my_project --config project.yaml
+uv run mat-config --config project.yaml
 ```
 *(Existing images and labels are kept intact. You can inspect the active questions anytime under **Admin → Project Schema**.)*
 
