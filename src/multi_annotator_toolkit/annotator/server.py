@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -203,12 +204,23 @@ def create_app(
             raise HTTPException(status_code=404, detail="Sample does not belong to this job.")
         return sample
 
+    auth_logger = logging.getLogger("uvicorn.error")
+
+    def _client_ip(request: Request) -> str:
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            return fwd.split(",")[0].strip()
+        return request.client.host if request.client else "unknown"
+
     # --- Auth Endpoints ---
     @app.post("/api/auth/login")
-    def api_login(payload: LoginPayload, response: Response):
+    def api_login(payload: LoginPayload, request: Request, response: Response):
+        ip = _client_ip(request)
         user = user_store.authenticate(payload.username, payload.password)
         if user is None:
+            auth_logger.warning("AUTH FAIL user=%s ip=%s", payload.username, ip)
             raise HTTPException(status_code=401, detail="Invalid username or password.")
+        auth_logger.info("AUTH OK user=%s role=%s ip=%s", user["username"], user["role"], ip)
         token = sign_session_token(user["username"], user["role"], cookie_secret)
         response.set_cookie(
             key=SESSION_COOKIE_NAME,
