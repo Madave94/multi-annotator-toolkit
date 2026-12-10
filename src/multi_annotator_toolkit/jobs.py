@@ -463,10 +463,31 @@ def list_jobs(
         view = dataset.match_tags(job["job_tag"])
         total = len(view)
         progress: dict[str, int] = {eid: 0 for eid in job["entity_ids"]}
-        for sample in view:
-            for eid in job["entity_ids"]:
-                if is_sample_completed_for_job(sample, job, eid):
-                    progress[eid] += 1
+        if total > 0:
+            if job["task_type"] == "screening":
+                for done in view.values(SCREENING_COMPLETED_FIELD):
+                    if not done:
+                        continue
+                    done_set = set(done)
+                    for eid in job["entity_ids"]:
+                        if eid in done_set:
+                            progress[eid] += 1
+            elif job.get("session_id"):
+                sess_str = str(job["session_id"])
+                for esess in view.values(ENTITY_SESSIONS_FIELD):
+                    if not isinstance(esess, dict):
+                        continue
+                    for eid in job["entity_ids"]:
+                        if sess_str in [str(s) for s in (esess.get(eid) or [])]:
+                            progress[eid] += 1
+            else:
+                for ents in view.values(ENTITY_LIST_FIELD):
+                    if not ents:
+                        continue
+                    ent_set = set(ents)
+                    for eid in job["entity_ids"]:
+                        if eid in ent_set:
+                            progress[eid] += 1
         job["total_samples"] = total
         job["progress"] = progress
         if entity_id is not None:

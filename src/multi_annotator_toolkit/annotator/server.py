@@ -261,17 +261,21 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"user": user}
 
-    def _dataset_folder_root() -> Path | None:
-        fps = dataset.values("filepath")
+    def _dataset_folder_root(fps: list[str] | None = None) -> str | None:
+        if fps is None:
+            fps = dataset.values("filepath")
         if not fps:
             return None
-        parents = [str(Path(fp).resolve().parent) for fp in fps]
-        return Path(os.path.commonpath(parents))
+        parents = [os.path.dirname(fp) for fp in fps]
+        return os.path.commonpath(parents)
 
-    def _sample_rel_folder(filepath: str, root: Path | None) -> str:
+    def _sample_rel_folder(filepath: str, root: str | None) -> str:
         if root is None:
             return "."
-        rel = Path(filepath).resolve().parent.relative_to(root).as_posix()
+        parent = os.path.dirname(filepath)
+        if parent == root:
+            return "."
+        rel = os.path.relpath(parent, root).replace("\\", "/")
         return rel or "."
 
     def _value_matches_condition(val: Any, cond: Any, ftype: str | None) -> bool:
@@ -347,37 +351,43 @@ def create_app(
         min_annotators: int | None = None,
         max_annotators: int | None = None,
         sample_ids: list[str] | None = None,
-    ) -> tuple[list[fo.Sample], Path | None]:
-        root = _dataset_folder_root()
+    ) -> tuple[list[dict[str, Any]], str | None]:
         if sample_ids is not None and len(sample_ids) == 0:
-            return [], root
+            return [], None
         schema_by_key = {f["key"]: f for f in get_screening_schema(dataset)}
         clean_folder = (folder_prefix or "").strip().strip("/")
-        base_view = dataset.select(sample_ids) if sample_ids is not None else dataset
-        if filter_tag:
-            base_view = base_view.match_tags(filter_tag)
+        base_view = dataset.match_tags(filter_tag) if filter_tag else dataset
+        id_set = set(sample_ids) if sample_ids is not None else None
 
-        matched: list[fo.Sample] = []
-        for sample in base_view:
+        ids, fps, tags_list, scr_list, ent_list = base_view.values(
+            ["id", "filepath", "tags", SCREENING_FIELD, ENTITY_LIST_FIELD]
+        )
+        root = _dataset_folder_root(None if filter_tag else fps)
+
+        matched: list[dict[str, Any]] = []
+        for sid, fp, stags, raw_scr, raw_ents in zip(ids, fps, tags_list, scr_list, ent_list):
+            if id_set is not None and sid not in id_set:
+                continue
+            rel = _sample_rel_folder(fp, root)
             if clean_folder and clean_folder != ".":
-                rel = _sample_rel_folder(sample.filepath, root)
                 if rel != clean_folder and not rel.startswith(f"{clean_folder}/"):
                     continue
             elif clean_folder == ".":
-                rel = _sample_rel_folder(sample.filepath, root)
                 if rel != ".":
                     continue
 
-            sample_screening = {
-                k: v for k, v in (sample[SCREENING_FIELD] or {}).items() if isinstance(v, dict)
-            }
+            sample_screening = (
+                {k: v for k, v in raw_scr.items() if isinstance(v, dict)}
+                if isinstance(raw_scr, dict)
+                else {}
+            )
             n_screeners = len(sample_screening)
             if min_screeners is not None and n_screeners < min_screeners:
                 continue
             if max_screeners is not None and n_screeners > max_screeners:
                 continue
 
-            n_annotators = len(set(sample[ENTITY_LIST_FIELD] or []))
+            n_annotators = len(set(raw_ents or []))
             if min_annotators is not None and n_annotators < min_annotators:
                 continue
             if max_annotators is not None and n_annotators > max_annotators:
@@ -387,7 +397,16 @@ def create_app(
                 sample_screening, screening_filters, schema_by_key, screening_consensus
             ):
                 continue
-            matched.append(sample)
+            matched.append(
+                {
+                    "id": sid,
+                    "filename": os.path.basename(fp),
+                    "folder": rel,
+                    "tags": [t for t in (stags or []) if not t.startswith("job:")],
+                    "screener_count": n_screeners,
+                    "annotator_count": n_annotators,
+                }
+            )
         return matched, root
 
     @app.get("/api/admin/sessions")
@@ -433,15 +452,16 @@ def create_app(
             for tag, cnt in sorted(counts.items())
             if not tag.startswith("job:")
         ]
-        root = _dataset_folder_root()
+        ids, fps = dataset.values(["id", "filepath"])
+        root = _dataset_folder_root(fps)
         folder_counts: dict[str, int] = {}
         tree_samples: list[dict[str, str]] = []
-        for s in dataset:
-            rel = _sample_rel_folder(s.filepath, root)
+        for sid, fp in zip(ids, fps):
+            rel = _sample_rel_folder(fp, root)
             tree_samples.append(
                 {
-                    "id": s.id,
-                    "filename": Path(s.filepath).name,
+                    "id": sid,
+                    "filename": os.path.basename(fp),
                     "folder": rel,
                 }
             )
@@ -492,24 +512,11 @@ def create_app(
             sample_ids=payload.sample_ids,
         )
         limit = max(1, min(100, int(payload.limit or 24)))
-        preview = [
-            {
-                "id": s.id,
-                "filename": Path(s.filepath).name,
-                "folder": _sample_rel_folder(s.filepath, root),
-                "tags": [t for t in (s.tags or []) if not t.startswith("job:")],
-                "screener_count": len(
-                    {k: v for k, v in (s[SCREENING_FIELD] or {}).items() if isinstance(v, dict)}
-                ),
-                "annotator_count": len(set(s[ENTITY_LIST_FIELD] or [])),
-            }
-            for s in matched[:limit]
-        ]
         return {
             "total_samples": len(dataset),
             "matched_count": len(matched),
-            "matched_ids": [s.id for s in matched],
-            "samples": preview,
+            "matched_ids": [m["id"] for m in matched],
+            "samples": matched[:limit],
         }
 
     @app.post("/api/admin/jobs")
@@ -527,7 +534,7 @@ def create_app(
             max_annotators=payload.max_annotators,
             sample_ids=payload.sample_ids,
         )
-        view = dataset.select([s.id for s in matched])
+        view = dataset.select([m["id"] for m in matched])
         try:
             job = create_job(
                 view,
@@ -575,7 +582,7 @@ def create_app(
                 entity_ids=payload.entity_ids,
                 reviewer_ids=payload.reviewer_ids,
                 autolabel_models=payload.autolabel_models,
-                sample_ids=[s.id for s in matched],
+                sample_ids=[m["id"] for m in matched],
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

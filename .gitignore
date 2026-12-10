@@ -21,3 +21,4 @@ GEMINI.md
 .mat_users.db*
 uv.lock
 /assets/workflows/cisol_annotation_pipeline_example.svg
+*.csv
