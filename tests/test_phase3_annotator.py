@@ -119,6 +119,22 @@ def test_annotator_api_end_to_end(mini_dataset, tmp_path):
     screening_samples = client.get("/api/jobs/demo_screening/samples").json()["samples"]
     s0 = screening_samples[0]["id"]
     assert client.get(f"/api/samples/{s0}/image").status_code == 200
+    # Incomplete screening cannot be marked complete (fail-fast 400)
+    bad_scr = client.put(
+        f"/api/jobs/demo_screening/samples/{s0}/screening",
+        json={"values": {"usable": True, "blurry": False}, "completed": True},
+    )
+    assert bad_scr.status_code == 400
+    assert "Image Quality" in bad_scr.json()["detail"]
+    # Direct /complete=True without required screening values is also blocked
+    assert (
+        client.put(
+            f"/api/jobs/demo_screening/samples/{s0}/complete",
+            json={"completed": True},
+        ).status_code
+        == 400
+    )
+    # Complete screening succeeds
     assert (
         client.put(
             f"/api/jobs/demo_screening/samples/{s0}/screening",
@@ -129,6 +145,26 @@ def test_annotator_api_end_to_end(mini_dataset, tmp_path):
     updated_screening = client.get(f"/api/jobs/demo_screening/samples/{s0}").json()
     assert updated_screening["completed"] is True
     assert updated_screening["screening"]["gsd"] == pytest.approx(1.5)
+    # Reopen (mark incomplete) preserves saved values and moves back to pending
+    assert (
+        client.put(
+            f"/api/jobs/demo_screening/samples/{s0}/complete",
+            json={"completed": False},
+        ).status_code
+        == 200
+    )
+    reopened = client.get(f"/api/jobs/demo_screening/samples/{s0}").json()
+    assert reopened["completed"] is False
+    assert reopened["screening"]["quality"] == "good"
+    assert reopened["screening"]["gsd"] == pytest.approx(1.5)
+    # Re-completing works once values are already saved
+    assert (
+        client.put(
+            f"/api/jobs/demo_screening/samples/{s0}/complete",
+            json={"completed": True},
+        ).status_code
+        == 200
+    )
 
     # 5. BBox workflow — strictly isolated to `dave` (starts with 0 items, does not see alvin's)
     bbox_work = client.get(f"/api/jobs/demo_bbox/samples/{s0}").json()

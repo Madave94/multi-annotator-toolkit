@@ -535,8 +535,11 @@ th { color: var(--muted); font-weight: 600; }
 }
 .screening-pane h3 { margin: 0; }
 .screening-fields { display: flex; flex-direction: column; gap: 14px; flex: 1; }
-.screening-field { display: flex; flex-direction: column; gap: 6px; }
+.screening-field { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-radius: 6px; border: 1px solid transparent; }
+.screening-field.missing { border-color: var(--danger, #e55353); background: rgba(229, 83, 83, 0.08); }
 .screening-field label { font-size: 0.85rem; font-weight: 600; color: var(--text); }
+.screening-field.missing label { color: var(--danger, #e55353); }
+.req-star { color: var(--danger, #e55353); margin-left: 3px; }
 .choice-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .choice-btn {
   padding: 6px 12px;

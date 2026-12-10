@@ -46,6 +46,7 @@ from multi_annotator_toolkit.jobs import (
     mark_screening_completed,
     save_sample_review,
     update_job,
+    validate_screening_values,
 )
 from multi_annotator_toolkit.schema import (
     ENTITY_LIST_FIELD,
@@ -831,6 +832,12 @@ def create_app(
         _verify_sample_in_job(sample_id, job)
         if job["task_type"] != "screening":
             raise HTTPException(status_code=400, detail="This job is not an image screening job.")
+        if payload.completed:
+            schema = job.get("screening_schema") or get_screening_schema(dataset)
+            try:
+                validate_screening_values(schema, payload.values)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         mark_screening_completed(
             dataset, sample_id, user["username"], payload.values, completed=payload.completed
         )
@@ -844,9 +851,17 @@ def create_app(
         user: dict[str, Any] = Depends(get_current_user),
     ):
         job = _get_job_for_user(job_id, user)
-        _verify_sample_in_job(sample_id, job)
+        sample = _verify_sample_in_job(sample_id, job)
         eid = user["username"]
         if job["task_type"] == "screening":
+            if payload.completed:
+                schema = job.get("screening_schema") or get_screening_schema(dataset)
+                all_scr = sample[SCREENING_FIELD] or {}
+                existing = dict(all_scr.get(eid) or {}) if isinstance(all_scr, dict) else {}
+                try:
+                    validate_screening_values(schema, existing)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
             mark_screening_completed(dataset, sample_id, eid, {}, completed=payload.completed)
             return {"ok": True, "completed": payload.completed}
 

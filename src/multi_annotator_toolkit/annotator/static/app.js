@@ -686,6 +686,16 @@ async function loadCurrentSample() {
   if (state.activeJob.task_type === "screening") {
     canvas.load(imgUrl, []);
     state.screeningValues = { ...(data.screening || {}) };
+    for (const field of state.screeningSchema) {
+      if (state.screeningValues[field.key] === undefined && field.default !== undefined) {
+        state.screeningValues[field.key] = field.default;
+      }
+    }
+    state.screeningShowMissing = false;
+    $("#btn-screening-save").textContent = data.completed
+      ? "Save Changes"
+      : "Save & Complete (Enter)";
+    $("#btn-screening-reopen").classList.toggle("hidden", !data.completed);
     renderScreeningForm();
   } else {
     canvas.load(imgUrl, data.items);
@@ -698,20 +708,42 @@ async function loadCurrentSample() {
   }
 }
 
+function isScreeningFieldRequired(field) {
+  return field.required !== undefined ? Boolean(field.required) : field.type !== "multi_choice";
+}
+
+function isScreeningFieldMissing(field) {
+  if (!isScreeningFieldRequired(field)) return false;
+  const val = state.screeningValues[field.key];
+  if (field.type === "bool") return typeof val !== "boolean";
+  if (field.type === "choice") return !(field.options || []).includes(val);
+  if (field.type === "number") return val === undefined || val === null || val === "" || Number.isNaN(Number(val));
+  if (field.type === "multi_choice") return !Array.isArray(val) || val.length === 0;
+  return false;
+}
+
+function getMissingScreeningFields() {
+  return state.screeningSchema.filter(isScreeningFieldMissing);
+}
+
 function renderScreeningForm() {
   const container = $("#screening-fields");
   container.innerHTML = "";
   for (const field of state.screeningSchema) {
     const wrap = document.createElement("div");
-    wrap.className = "screening-field";
+    const missing = Boolean(state.screeningShowMissing) && isScreeningFieldMissing(field);
+    wrap.className = `screening-field${missing ? " missing" : ""}`;
     const lbl = document.createElement("label");
     lbl.textContent = field.label || field.key;
+    if (isScreeningFieldRequired(field)) {
+      const star = document.createElement("span");
+      star.className = "req-star";
+      star.textContent = "*";
+      lbl.appendChild(star);
+    }
     wrap.appendChild(lbl);
 
-    const curVal =
-      state.screeningValues[field.key] !== undefined
-        ? state.screeningValues[field.key]
-        : field.default;
+    const curVal = state.screeningValues[field.key];
 
     if (field.type === "bool") {
       const row = document.createElement("div");
@@ -774,6 +806,9 @@ function renderScreeningForm() {
       inp.value = curVal !== undefined && curVal !== null ? curVal : "";
       inp.oninput = () => {
         state.screeningValues[field.key] = inp.value === "" ? null : Number(inp.value);
+        if (state.screeningShowMissing) {
+          wrap.classList.toggle("missing", isScreeningFieldMissing(field));
+        }
       };
       wrap.appendChild(inp);
     }
@@ -786,6 +821,14 @@ async function saveScreeningAndNext() {
   const list = getFilteredSamples();
   const sample = list[state.activeSampleIdx];
   if (!sample) return;
+  const missing = getMissingScreeningFields();
+  if (missing.length > 0) {
+    state.screeningShowMissing = true;
+    renderScreeningForm();
+    toast(`Please fill required fields: ${missing.map((f) => f.label || f.key).join(", ")}`, "error");
+    return;
+  }
+  const wasCompleted = Boolean(sample.completed);
   try {
     await api(`/api/jobs/${state.activeJob.job_id}/samples/${sample.id}/screening`, {
       method: "PUT",
@@ -793,8 +836,26 @@ async function saveScreeningAndNext() {
     });
     sample.completed = true;
     sample.screening = { ...state.screeningValues };
-    toast("Quality screening saved", "success");
-    if (state.activeSampleIdx + 1 < list.length) state.activeSampleIdx += 1;
+    toast(wasCompleted ? "Quality screening updated" : "Quality screening saved", "success");
+    if (!wasCompleted && state.activeSampleIdx + 1 < list.length) state.activeSampleIdx += 1;
+    renderGallery();
+    loadCurrentSample();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
+
+async function reopenScreeningSample() {
+  const list = getFilteredSamples();
+  const sample = list[state.activeSampleIdx];
+  if (!sample) return;
+  try {
+    await api(`/api/jobs/${state.activeJob.job_id}/samples/${sample.id}/complete`, {
+      method: "PUT",
+      body: JSON.stringify({ completed: false }),
+    });
+    sample.completed = false;
+    toast("Reopened for editing", "info");
     renderGallery();
     loadCurrentSample();
   } catch (err) {
@@ -835,6 +896,7 @@ $("#btn-toggle-right").onclick = () => {
   setTimeout(() => canvas.handleResize(), 160);
 };
 $("#btn-screening-save").onclick = saveScreeningAndNext;
+$("#btn-screening-reopen").onclick = reopenScreeningSample;
 $("#btn-complete").onclick = toggleCompleteAndNext;
 $("#ws-active-class").onchange = (e) => {
   state.activeClass = e.target.value;

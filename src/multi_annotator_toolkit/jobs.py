@@ -102,8 +102,41 @@ def validate_screening_schema(fields: list[dict[str, Any]]) -> list[dict[str, An
                     entry[num_k] = float(spec[num_k])
         if "default" in spec:
             entry["default"] = spec["default"]
+        if "required" in spec:
+            entry["required"] = bool(spec["required"])
         validated.append(entry)
     return validated
+
+
+def validate_screening_values(
+    schema: list[dict[str, Any]], values: dict[str, Any]
+) -> None:
+    """Fail-fast if any required screening field is missing or invalid."""
+    if not isinstance(values, dict):
+        raise ValueError("Screening values must be a mapping.")
+    missing: list[str] = []
+    for field in schema:
+        key = field["key"]
+        label = field.get("label") or key
+        ftype = field["type"]
+        is_req = field.get("required", ftype != "multi_choice")
+        val = values.get(key)
+
+        if ftype == "bool":
+            if is_req and not isinstance(val, bool):
+                missing.append(label)
+        elif ftype == "choice":
+            if is_req and val not in field["options"]:
+                missing.append(label)
+        elif ftype == "number":
+            if is_req and (val is None or isinstance(val, bool) or not isinstance(val, (int, float))):
+                missing.append(label)
+        elif ftype == "multi_choice":
+            if is_req and (not isinstance(val, list) or len(val) == 0):
+                missing.append(label)
+
+    if missing:
+        raise ValueError(f"Missing required screening field(s): {', '.join(missing)}")
 
 
 def set_screening_schema(dataset: fo.Dataset, fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
