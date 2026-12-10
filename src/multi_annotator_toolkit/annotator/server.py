@@ -78,7 +78,8 @@ class UpdateUserPayload(BaseModel):
 
 
 class SampleFilterPayload(BaseModel):
-    filter_tag: str | None = None
+    filter_tags: list[str] | None = None
+    filter_tags_mode: str = "all"
     folder_prefix: str | None = None
     screening_filters: dict[str, Any] | None = None
     screening_consensus: str = "majority"
@@ -98,7 +99,8 @@ class CreateJobPayload(BaseModel):
     autolabel_models: list[str] | None = None
     session_id: str | None = None
     classes: list[str] | None = None
-    filter_tag: str | None = None
+    filter_tags: list[str] | None = None
+    filter_tags_mode: str = "all"
     folder_prefix: str | None = None
     screening_filters: dict[str, Any] | None = None
     screening_consensus: str = "majority"
@@ -114,7 +116,8 @@ class UpdateJobPayload(BaseModel):
     entity_ids: list[str] | None = None
     reviewer_ids: list[str] | None = None
     autolabel_models: list[str] | None = None
-    filter_tag: str | None = None
+    filter_tags: list[str] | None = None
+    filter_tags_mode: str = "all"
     folder_prefix: str | None = None
     screening_filters: dict[str, Any] | None = None
     screening_consensus: str = "majority"
@@ -342,7 +345,8 @@ def create_app(
 
     def _filter_samples(
         *,
-        filter_tag: str | None = None,
+        filter_tags: list[str] | None = None,
+        filter_tags_mode: str = "all",
         folder_prefix: str | None = None,
         screening_filters: dict[str, Any] | None = None,
         screening_consensus: str = "majority",
@@ -352,22 +356,35 @@ def create_app(
         max_annotators: int | None = None,
         sample_ids: list[str] | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
+        if filter_tags_mode not in ("all", "any"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid filter_tags_mode {filter_tags_mode!r}; expected 'all' or 'any'.",
+            )
         if sample_ids is not None and len(sample_ids) == 0:
             return [], None
         schema_by_key = {f["key"]: f for f in get_screening_schema(dataset)}
         clean_folder = (folder_prefix or "").strip().strip("/")
-        base_view = dataset.match_tags(filter_tag) if filter_tag else dataset
+        clean_tags = [str(t).strip() for t in (filter_tags or []) if str(t).strip()]
         id_set = set(sample_ids) if sample_ids is not None else None
 
-        ids, fps, tags_list, scr_list, ent_list = base_view.values(
+        ids, fps, tags_list, scr_list, ent_list = dataset.values(
             ["id", "filepath", "tags", SCREENING_FIELD, ENTITY_LIST_FIELD]
         )
-        root = _dataset_folder_root(None if filter_tag else fps)
+        root = _dataset_folder_root(fps)
 
         matched: list[dict[str, Any]] = []
         for sid, fp, stags, raw_scr, raw_ents in zip(ids, fps, tags_list, scr_list, ent_list):
             if id_set is not None and sid not in id_set:
                 continue
+            if clean_tags:
+                tag_set = set(stags or [])
+                if filter_tags_mode == "all":
+                    if not all(t in tag_set for t in clean_tags):
+                        continue
+                else:
+                    if not any(t in tag_set for t in clean_tags):
+                        continue
             rel = _sample_rel_folder(fp, root)
             if clean_folder and clean_folder != ".":
                 if rel != clean_folder and not rel.startswith(f"{clean_folder}/"):
@@ -501,7 +518,8 @@ def create_app(
     ):
         """Preview matched sample count and thumbnails for Admin job creation filters."""
         matched, root = _filter_samples(
-            filter_tag=payload.filter_tag,
+            filter_tags=payload.filter_tags,
+            filter_tags_mode=payload.filter_tags_mode,
             folder_prefix=payload.folder_prefix,
             screening_filters=payload.screening_filters,
             screening_consensus=payload.screening_consensus,
@@ -524,7 +542,8 @@ def create_app(
         payload: CreateJobPayload, _: dict[str, Any] = Depends(require_admin)
     ):
         matched, _ = _filter_samples(
-            filter_tag=payload.filter_tag,
+            filter_tags=payload.filter_tags,
+            filter_tags_mode=payload.filter_tags_mode,
             folder_prefix=payload.folder_prefix,
             screening_filters=payload.screening_filters,
             screening_consensus=payload.screening_consensus,
@@ -564,7 +583,8 @@ def create_app(
         _: dict[str, Any] = Depends(require_admin),
     ):
         matched, _ = _filter_samples(
-            filter_tag=payload.filter_tag,
+            filter_tags=payload.filter_tags,
+            filter_tags_mode=payload.filter_tags_mode,
             folder_prefix=payload.folder_prefix,
             screening_filters=payload.screening_filters,
             screening_consensus=payload.screening_consensus,

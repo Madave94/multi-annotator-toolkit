@@ -303,18 +303,28 @@ def test_admin_filters_preview_and_filtered_job_creation(tmp_path):
         assert prev_ids["matched_count"] == 2
         assert client.post("/api/admin/samples/preview", json={"sample_ids": []}).json()["matched_count"] == 0
 
-        # 2. Preview combines folder + tag + screening criteria + consensus modes
+        # 2. Preview combines folder + multi-tag (all/any) + screening criteria + consensus modes
         prev = client.post(
             "/api/admin/samples/preview",
             json={
                 "folder_prefix": "bridge_a",
-                "filter_tag": "priority",
+                "filter_tags": ["priority"],
                 "screening_consensus": "majority",
                 "screening_filters": {"usable": True, "gsd": {"max": 2.0}},
             },
         ).json()
         assert prev["matched_count"] == 1
         assert prev["samples"][0]["filename"] == "a1.png"
+
+        # 2a. Multi-tag mode: 'all' (AND) vs 'any' (OR)
+        assert client.post(
+            "/api/admin/samples/preview",
+            json={"filter_tags": ["priority", "batch_2"], "filter_tags_mode": "all"},
+        ).json()["matched_count"] == 0
+        assert client.post(
+            "/api/admin/samples/preview",
+            json={"filter_tags": ["priority", "batch_2"], "filter_tags_mode": "any"},
+        ).json()["matched_count"] == 3
 
         # 2b. Consensus thresholds: minority (>=1/3) matches both a1 (2/3) & a2 (1/3);
         #     majority (>=0.5) matches only a1 (2/3); full (1.0) matches neither (0).
@@ -347,7 +357,7 @@ def test_admin_filters_preview_and_filtered_job_creation(tmp_path):
                 "task_type": "bbox",
                 "entity_ids": ["alvin"],
                 "folder_prefix": "bridge_a",
-                "filter_tag": "priority",
+                "filter_tags": ["priority"],
                 "screening_filters": {"usable": True, "gsd": {"max": 2.0}},
             },
         )

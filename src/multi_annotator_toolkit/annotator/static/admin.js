@@ -178,7 +178,10 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
   }
 
   function collectAdvancedFilters() {
-    const filter_tag = $("#new-job-tag").value || null;
+    const filter_tags = $$("#new-job-tags [data-filter-tag].active").map(
+      (btn) => btn.dataset.filterTag
+    );
+    const filter_tags_mode = $("#new-job-tags-mode")?.value || "all";
     const screening_filters = {};
     for (const field of state.adminScreeningSchema) {
       if (field.type === "bool") {
@@ -202,7 +205,8 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
       return raw !== undefined && raw !== "" ? Number(raw) : null;
     };
     return {
-      filter_tag,
+      filter_tags: filter_tags.length ? filter_tags : null,
+      filter_tags_mode,
       screening_consensus: $("#new-job-screening-consensus")?.value || "majority",
       min_screeners: parseOptInt("#jf-min-screeners"),
       max_screeners: parseOptInt("#jf-max-screeners"),
@@ -304,7 +308,7 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
   function hasActiveAdvancedFilters() {
     const f = collectAdvancedFilters();
     return Boolean(
-      f.filter_tag ||
+      (f.filter_tags && f.filter_tags.length > 0) ||
         f.min_screeners !== null ||
         f.max_screeners !== null ||
         f.min_annotators !== null ||
@@ -359,7 +363,11 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
     }
   }
 
-  $("#new-job-tag").addEventListener("change", applyAdvancedFiltersToTree);
+  $("#new-job-tags-mode").addEventListener("change", () => {
+    if ($$("#new-job-tags [data-filter-tag].active").length > 0) {
+      applyAdvancedFiltersToTree();
+    }
+  });
   $("#new-job-screening-consensus").addEventListener("change", applyAdvancedFiltersToTree);
   ["#jf-min-screeners", "#jf-max-screeners", "#jf-min-annotators", "#jf-max-annotators"].forEach((sel) => {
     $(sel).addEventListener("input", applyAdvancedFiltersToTree);
@@ -387,7 +395,8 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
   };
   $("#btn-reset-job-filters").onclick = () => {
     state.adminSelectedIds = new Set(state.adminTreeSamples.map((s) => s.id));
-    $("#new-job-tag").value = "";
+    $$("#new-job-tags [data-filter-tag]").forEach((btn) => btn.classList.remove("active"));
+    $("#new-job-tags-mode").value = "all";
     $("#new-job-screening-consensus").value = "majority";
     ["#jf-min-screeners", "#jf-max-screeners", "#jf-min-annotators", "#jf-max-annotators"].forEach((sel) => {
       $(sel).value = "";
@@ -473,7 +482,8 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
       $("#new-job-session").value = job.session_id || "";
       $("#new-job-session").disabled = true;
 
-      $("#new-job-tag").value = "";
+      $$("#new-job-tags [data-filter-tag]").forEach((btn) => btn.classList.remove("active"));
+      $("#new-job-tags-mode").value = "all";
       $("#new-job-screening-consensus").value = "majority";
       ["#jf-min-screeners", "#jf-max-screeners", "#jf-min-annotators", "#jf-max-annotators"].forEach((sel) => {
         $(sel).value = "";
@@ -572,12 +582,23 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
     state.adminExpandedFolders = new Set(["."]);
     renderFolderTree();
 
-    const tagSel = $("#new-job-tag");
-    tagSel.innerHTML =
-      `<option value="">All tags (${filtersData.total_samples})</option>` +
-      (filtersData.tags || [])
-        .map((t) => `<option value="${t.tag}">${t.tag} (${t.count})</option>`)
-        .join("");
+    const tagPicker = $("#new-job-tags");
+    const tagsList = filtersData.tags || [];
+    tagPicker.innerHTML = tagsList.length
+      ? tagsList
+          .map(
+            (t) =>
+              `<button type="button" class="choice-btn" data-filter-tag="${t.tag}">${t.tag} (${t.count})</button>`
+          )
+          .join("")
+      : `<span class="muted">No sample tags in FiftyOne yet.</span>`;
+    $$("#new-job-tags [data-filter-tag]").forEach((btn) => {
+      btn.onclick = () => {
+        btn.classList.toggle("active");
+        applyAdvancedFiltersToTree();
+      };
+    });
+    $("#new-job-tags-mode").value = "all";
 
     state.adminModelEntities = filtersData.model_entities || { bbox: [], segm: [] };
     renderAdminModelPicker([]);

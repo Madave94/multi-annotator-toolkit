@@ -135,8 +135,14 @@
                     </div>
                   </div>
                   <div class="filter-subgroup">
-                    <div class="filter-subgroup-title">FiftyOne Sample Tags <span class="muted">(added in FiftyOne App)</span></div>
-                    <select id="new-job-tag"></select>
+                    <div class="filter-subgroup-head">
+                      <div class="filter-subgroup-title">FiftyOne Sample Tags <span class="muted">(added in FiftyOne App)</span></div>
+                      <select id="new-job-tags-mode" class="toolbar-select" title="How multiple selected tags are combined">
+                        <option value="all">All selected (AND)</option>
+                        <option value="any">Any selected (OR)</option>
+                      </select>
+                    </div>
+                    <div id="new-job-tags" class="choice-row"></div>
                   </div>
                   <div class="filter-subgroup">
                     <div class="filter-subgroup-head">
