@@ -351,15 +351,16 @@ function updateWorkspaceHint() {
       "Drag to pan • Wheel: zoom • Double-click: reset 100% • Enter: Save & Next";
     return;
   }
+  const isSegm = state.activeJob.task_type === "segm";
   if (state.canvasMode === "inspect") {
-    $("#ws-hint").textContent =
-      "Inspect Mode: Drag to pan • Wheel: zoom • Double-click: reset 100% • Click shape: inspect/reclassify • I: switch to Annotate";
+    $("#ws-hint").textContent = isSegm
+      ? "Select / Edit Mode: Click shape to reclassify/delete • Drag dot to move • Click edge to insert • Right-click dot to remove • Middle-drag or Space+drag: pan • Wheel: zoom • I: Annotate"
+      : "Select / Edit Mode: Click box to reclassify/delete • Middle-drag or Space+drag: pan • Wheel: zoom • Double-click: reset 100% • I: Annotate";
     return;
   }
-  const isSegm = state.activeJob.task_type === "segm";
   $("#ws-hint").textContent = isSegm
-    ? "Click: add point (green closes) • Right-click: remove point • Drag dot: move • Click edge: insert • Click shape: review/reclassify • Wheel: zoom • Space/Middle-drag: pan • I: Inspect"
-    : "Drag: draw box (Shift+drag inside box) • Click box: review/reclassify • Wheel: zoom • Space/Middle-drag: pan • I: Inspect • Del: delete";
+    ? "Annotate Mode: Click to add points (green closes, overlaps OK) • Right-click: undo point • Middle-drag or Space+drag: pan • Wheel: zoom • I: Select / Edit"
+    : "Annotate Mode: Drag to draw box (overlaps OK) • Middle-drag or Space+drag: pan • Wheel: zoom • I: Select / Edit • Del: delete";
 }
 
 function updateModeToggleUI() {

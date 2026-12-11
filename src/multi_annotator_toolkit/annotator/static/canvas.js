@@ -89,7 +89,12 @@ export class AnnotationCanvas {
     this.hoveredEdge = null;
     this.dragBoxStart = null;
     this.dragBoxCur = null;
-    this.canvas.style.cursor = this.mode === "inspect" ? "grab" : "crosshair";
+    this.canvas.style.cursor =
+      this.mode === "inspect"
+        ? this.readOnly || this.taskType === "screening"
+          ? "grab"
+          : "default"
+        : "crosshair";
     this.draw();
   }
 
@@ -603,11 +608,8 @@ export class AnnotationCanvas {
       if (!this.img) return;
       const [cx, cy] = this._getCanvasPoint(e);
 
-      // Middle-click, Space+left-click, or left-click in Inspect mode pans the viewport
-      if (
-        e.button === 1 ||
-        (e.button === 0 && (this.spaceDown || this.mode === "inspect"))
-      ) {
+      // Middle-click or Space+left-click always pans the viewport
+      if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
         e.preventDefault();
         this.isPanning = true;
         this.panStart = { x: cx - this.panX, y: cy - this.panY };
@@ -619,39 +621,49 @@ export class AnnotationCanvas {
 
       if (e.button !== 0 || this.reviewingIdx !== null) return;
 
-      if (this.taskType === "segm") {
-        if (this.activePoly.length > 0) return;
+      // Select / Edit mode: edit polygon vertices/edges (when not readOnly), otherwise pan on drag
+      if (this.mode === "inspect") {
+        if (!this.readOnly && this.taskType === "segm") {
+          const hitVertex = this._findVertexAt(cx, cy);
+          if (hitVertex) {
+            this._pushHistory();
+            this._markEditedIfAuto(hitVertex.itemIdx);
+            this.draggingVertex = hitVertex;
+            this.selectedIdx = hitVertex.itemIdx;
+            this.onSelectChange?.(this.selectedIdx);
+            this.suppressNextClick = true;
+            this.canvas.style.cursor = "grabbing";
+            this.draw();
+            return;
+          }
 
-        const hitVertex = this._findVertexAt(cx, cy);
-        if (hitVertex) {
-          this._pushHistory();
-          this._markEditedIfAuto(hitVertex.itemIdx);
-          this.draggingVertex = hitVertex;
-          this.selectedIdx = hitVertex.itemIdx;
-          this.onSelectChange?.(this.selectedIdx);
-          this.suppressNextClick = true;
-          this.canvas.style.cursor = "grabbing";
-          this.draw();
-          return;
+          const hitEdge = this._findEdgeAt(cx, cy);
+          if (hitEdge) {
+            this._pushHistory();
+            this._markEditedIfAuto(hitEdge.itemIdx);
+            this.items[hitEdge.itemIdx].points[0].splice(hitEdge.insertIdx, 0, hitEdge.point);
+            this.draggingVertex = { itemIdx: hitEdge.itemIdx, ptIdx: hitEdge.insertIdx };
+            this.selectedIdx = hitEdge.itemIdx;
+            this.onSelectChange?.(this.selectedIdx);
+            this.hoveredEdge = null;
+            this.suppressNextClick = true;
+            this.canvas.style.cursor = "grabbing";
+            this.draw();
+            return;
+          }
         }
+        if (this.readOnly || this.taskType === "screening") {
+          e.preventDefault();
+          this.isPanning = true;
+          this.panStart = { x: cx - this.panX, y: cy - this.panY };
+          this.panOrigin = { x: cx, y: cy };
+          this.canvas.style.cursor = "grabbing";
+        }
+        return;
+      }
 
-        const hitEdge = this._findEdgeAt(cx, cy);
-        if (hitEdge) {
-          this._pushHistory();
-          this._markEditedIfAuto(hitEdge.itemIdx);
-          this.items[hitEdge.itemIdx].points[0].splice(hitEdge.insertIdx, 0, hitEdge.point);
-          this.draggingVertex = { itemIdx: hitEdge.itemIdx, ptIdx: hitEdge.insertIdx };
-          this.selectedIdx = hitEdge.itemIdx;
-          this.onSelectChange?.(this.selectedIdx);
-          this.hoveredEdge = null;
-          this.suppressNextClick = true;
-          this.canvas.style.cursor = "grabbing";
-          this.draw();
-        }
-      } else {
-        // BBox mode: if clicking existing box without Shift, let click open popover
-        const hit = this._findItemAt(cx, cy);
-        if (hit !== null && !e.shiftKey) return;
+      // Annotate (Draw) mode: always draw new shapes (overlapping existing instances is allowed)
+      if (this.taskType === "bbox") {
         this.selectedIdx = null;
         this.onSelectChange?.(null);
         this.dragBoxStart = this._screenToNorm(cx, cy);
@@ -664,12 +676,21 @@ export class AnnotationCanvas {
         this.isPanning = false;
         this.panStart = null;
         this.panOrigin = null;
-        this.canvas.style.cursor =
-          this.spaceDown || this.mode === "inspect" ? "grab" : "crosshair";
+        this.canvas.style.cursor = this.spaceDown
+          ? "grab"
+          : this.mode === "inspect"
+            ? this.readOnly || this.taskType === "screening"
+              ? "grab"
+              : "default"
+            : "crosshair";
       }
       if (this.draggingVertex) {
         this.draggingVertex = null;
-        this.canvas.style.cursor = this.hoveredVertex ? "grab" : "crosshair";
+        this.canvas.style.cursor = this.hoveredVertex
+          ? "grab"
+          : this.mode === "inspect"
+            ? "default"
+            : "crosshair";
         this.draw();
         this.onChange?.(this.items);
       }
@@ -734,24 +755,10 @@ export class AnnotationCanvas {
       }
 
       if (this.taskType === "bbox") {
-        const hit = this._findItemAt(cx, cy);
-        if (hit !== null) {
-          this._showReviewPopover(hit, cx, cy);
-          this.draw();
-        }
         return;
       }
 
-      // Segm mode: clicking an unverified polygon (anywhere) or verified polygon area opens popover
-      if (this.activePoly.length === 0) {
-        const hitIdx = this._findItemAt(cx, cy);
-        if (hitIdx !== null) {
-          this._showReviewPopover(hitIdx, cx, cy);
-          this.draw();
-          return;
-        }
-      }
-
+      // Segm Annotate mode: always place polygon points (even inside existing polygons)
       if (this._isNearFirstPoint(cx, cy)) {
         this.finishPolygon();
       } else {
@@ -779,16 +786,31 @@ export class AnnotationCanvas {
         return;
       }
 
-      if (this.mode === "inspect") {
-        this.canvas.style.cursor =
-          this._findItemAt(cx, cy) !== null ? "pointer" : "grab";
-        return;
-      }
-
       if (this.draggingVertex) {
         this.items[this.draggingVertex.itemIdx].points[0][this.draggingVertex.ptIdx] =
           this._screenToNorm(cx, cy);
         this.draw();
+        return;
+      }
+
+      if (this.mode === "inspect") {
+        if (this.spaceDown) {
+          this.canvas.style.cursor = "grab";
+          return;
+        }
+        if (!this.readOnly && this.taskType === "segm") {
+          this.hoveredVertex = this._findVertexAt(cx, cy);
+          this.hoveredEdge = this.hoveredVertex ? null : this._findEdgeAt(cx, cy);
+          if (this.hoveredVertex) this.canvas.style.cursor = "grab";
+          else if (this.hoveredEdge) this.canvas.style.cursor = "copy";
+          else if (this._findItemAt(cx, cy) !== null) this.canvas.style.cursor = "pointer";
+          else this.canvas.style.cursor = "default";
+          this.draw();
+        } else {
+          const canLeftPan = this.readOnly || this.taskType === "screening";
+          this.canvas.style.cursor =
+            this._findItemAt(cx, cy) !== null ? "pointer" : canLeftPan ? "grab" : "default";
+        }
         return;
       }
 
@@ -798,38 +820,28 @@ export class AnnotationCanvas {
         return;
       }
 
-      if (this.taskType === "segm") {
-        if (this.activePoly.length > 0) {
-          this.hoverPoint = this._screenToNorm(cx, cy);
-          this.canvas.style.cursor = this.spaceDown ? "grab" : "crosshair";
-          this.draw();
-          return;
-        }
-
-        this.hoveredVertex = this._findVertexAt(cx, cy);
-        this.hoveredEdge = this.hoveredVertex ? null : this._findEdgeAt(cx, cy);
-        if (this.spaceDown || this.hoveredVertex) this.canvas.style.cursor = "grab";
-        else if (this.hoveredEdge) this.canvas.style.cursor = "copy";
-        else if (this._findItemAt(cx, cy) !== null) this.canvas.style.cursor = "pointer";
-        else this.canvas.style.cursor = "crosshair";
+      if (this.taskType === "segm" && this.activePoly.length > 0) {
+        this.hoverPoint = this._screenToNorm(cx, cy);
+        this.canvas.style.cursor = this.spaceDown ? "grab" : "crosshair";
         this.draw();
-      } else {
-        if (this.spaceDown) this.canvas.style.cursor = "grab";
-        else if (this._findItemAt(cx, cy) !== null) this.canvas.style.cursor = "pointer";
-        else this.canvas.style.cursor = "crosshair";
+        return;
       }
+
+      this.canvas.style.cursor = this.spaceDown ? "grab" : "crosshair";
     });
 
     this.canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      if (!this.img || this.taskType !== "segm" || this.mode !== "annotate") return;
+      if (!this.img || this.taskType !== "segm" || this.readOnly) return;
 
-      if (this.activePoly.length > 0) {
+      if (this.mode === "annotate" && this.activePoly.length > 0) {
         this.activePoly.pop();
         if (this.activePoly.length === 0) this.hoverPoint = null;
         this.draw();
         return;
       }
+
+      if (this.mode !== "inspect") return;
 
       const [cx, cy] = this._getCanvasPoint(e);
       const hitVertex = this._findVertexAt(cx, cy);
