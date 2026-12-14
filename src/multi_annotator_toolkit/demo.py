@@ -27,6 +27,7 @@ from multi_annotator_toolkit.jobs import (
     save_sample_review,
     set_screening_schema,
 )
+from multi_annotator_toolkit.project import CLASS_COLORS_INFO_KEY
 from multi_annotator_toolkit.schema import (
     ENTITY_LIST_FIELD,
     ensure_dataset_schema,
@@ -38,6 +39,7 @@ _CLASS_COLORS = {
     "spalling": (70, 145, 220),
     "rebar": (70, 185, 115),
 }
+_CLASS_HEX_COLORS = {k: f"#{r:02x}{g:02x}{b:02x}" for k, (r, g, b) in _CLASS_COLORS.items()}
 
 
 def _box_to_poly(bbox: list[float]) -> list[list[list[float]]]:
@@ -337,6 +339,7 @@ def build_mini_dataset(
     assign_entities(dataset.select(sample_ids[:2]), ["dave"], job_tag="job:review_batch")
 
     dataset.default_classes = ["crack", "rebar", "spalling"]
+    dataset.info[CLASS_COLORS_INFO_KEY] = dict(_CLASS_HEX_COLORS)
     set_screening_schema(dataset, DEFAULT_SCREENING_SCHEMA)
     create_session(dataset, "s1", name="Round 1", description="Initial annotation round")
     create_job(
@@ -425,5 +428,6 @@ def build_mini_session_dataset(
                 _add_entity_labels(dataset, sample.id, eid, items, session_id=sess_id)
 
     dataset.default_classes = ["crack", "rebar", "spalling"]
+    dataset.info[CLASS_COLORS_INFO_KEY] = dict(_CLASS_HEX_COLORS)
     dataset.save()
     return dataset

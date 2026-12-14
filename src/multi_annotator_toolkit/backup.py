@@ -27,6 +27,7 @@ from multi_annotator_toolkit.jobs import (
     validate_review_reasons,
     validate_screening_schema,
 )
+from multi_annotator_toolkit.project import CLASS_COLORS_INFO_KEY, validate_class_colors
 from multi_annotator_toolkit.schema import (
     ALL_STATUSES,
     ASSIGNED_ENTITIES_FIELD,
@@ -206,6 +207,7 @@ def export_project_coco(
             "version": "0.6.2",
             "dataset": dataset.name,
             "classes": list(dataset.default_classes or []),
+            "class_colors": dict(dataset.info.get(CLASS_COLORS_INFO_KEY) or {}),
             "screening_schema": get_screening_schema(dataset),
             "review_reasons": get_review_reasons(dataset),
             "entity_types": entity_types,
@@ -440,6 +442,11 @@ def import_project_coco(
 
     proj = payload["mat-project"]
     inc_classes = list(proj.get("classes") or [])
+    inc_class_colors = (
+        validate_class_colors(proj["class_colors"])
+        if proj.get("class_colors") is not None
+        else {}
+    )
     inc_screening_schema = (
         validate_screening_schema(proj["screening_schema"])
         if proj.get("screening_schema") is not None
@@ -778,6 +785,11 @@ def import_project_coco(
         dict.fromkeys(list(dataset.default_classes or []) + inc_classes)
     )
     dataset.default_classes = merged_classes
+    if inc_class_colors:
+        merged_colors = dict(dataset.info.get(CLASS_COLORS_INFO_KEY) or {})
+        for k, v in inc_class_colors.items():
+            merged_colors.setdefault(k, v)
+        dataset.info[CLASS_COLORS_INFO_KEY] = merged_colors
 
     cur_schema = list(dataset.info.get(SCREENING_SCHEMA_INFO_KEY) or [])
     cur_keys = {f["key"] for f in cur_schema}

@@ -49,6 +49,7 @@ from multi_annotator_toolkit.jobs import (
     update_job,
     validate_screening_values,
 )
+from multi_annotator_toolkit.project import CLASS_COLORS_INFO_KEY
 from multi_annotator_toolkit.schema import (
     ENTITY_LIST_FIELD,
     SCREENING_FIELD,
@@ -367,14 +368,14 @@ def create_app(
         min_annotators: int | None = None,
         max_annotators: int | None = None,
         sample_ids: list[str] | None = None,
-    ) -> tuple[list[dict[str, Any]], str | None]:
+    ) -> tuple[list[dict[str, Any]], int]:
         if filter_tags_mode not in ("all", "any"):
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid filter_tags_mode {filter_tags_mode!r}; expected 'all' or 'any'.",
             )
         if sample_ids is not None and len(sample_ids) == 0:
-            return [], None
+            return [], int(dataset.count("id"))
         schema_by_key = {f["key"]: f for f in get_screening_schema(dataset)}
         clean_folder = (folder_prefix or "").strip().strip("/")
         clean_tags = [str(t).strip() for t in (filter_tags or []) if str(t).strip()]
@@ -436,7 +437,7 @@ def create_app(
                     "annotator_count": n_annotators,
                 }
             )
-        return matched, root
+        return matched, len(ids)
 
     @app.get("/api/admin/sessions")
     def api_admin_list_sessions(_: dict[str, Any] = Depends(require_admin)):
@@ -516,7 +517,7 @@ def create_app(
             model_entities[k].sort()
 
         return {
-            "total_samples": len(dataset),
+            "total_samples": len(ids),
             "tags": tags,
             "folders": folders,
             "tree_samples": tree_samples,
@@ -529,7 +530,7 @@ def create_app(
         payload: SampleFilterPayload, _: dict[str, Any] = Depends(require_admin)
     ):
         """Preview matched sample count and thumbnails for Admin job creation filters."""
-        matched, root = _filter_samples(
+        matched, total_samples = _filter_samples(
             filter_tags=payload.filter_tags,
             filter_tags_mode=payload.filter_tags_mode,
             folder_prefix=payload.folder_prefix,
@@ -543,7 +544,7 @@ def create_app(
         )
         limit = max(1, min(100, int(payload.limit or 24)))
         return {
-            "total_samples": len(dataset),
+            "total_samples": total_samples,
             "matched_count": len(matched),
             "matched_ids": [m["id"] for m in matched],
             "samples": matched[:limit],
@@ -635,6 +636,7 @@ def create_app(
         return {
             "dataset": dataset.name,
             "classes": list(dataset.default_classes or []),
+            "class_colors": dict(dataset.info.get(CLASS_COLORS_INFO_KEY) or {}),
             "screening_schema": get_screening_schema(dataset),
             "review_reasons": get_review_reasons(dataset),
         }
@@ -702,6 +704,7 @@ def create_app(
             "job": job,
             "screening_schema": job.get("screening_schema") or get_screening_schema(dataset),
             "classes": job.get("classes") or list(dataset.default_classes or []),
+            "class_colors": dict(dataset.info.get(CLASS_COLORS_INFO_KEY) or {}),
             "samples": items,
         }
 
@@ -961,6 +964,7 @@ def create_app(
                 )
         return {
             "job": job,
+            "class_colors": dict(dataset.info.get(CLASS_COLORS_INFO_KEY) or {}),
             "review_reasons": get_review_reasons(dataset),
             "items": items,
         }

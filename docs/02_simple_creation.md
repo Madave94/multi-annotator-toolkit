@@ -36,7 +36,7 @@ Create the dataset from the command line:
 ```bash
 uv run mat-config --config project.yaml
 ```
-*(If you add more images or classes later, simply run the same command again — existing annotations are never overwritten.)*
+*(If you add more images or classes later, simply run the same command again — existing annotations are never overwritten. For a complete annotated template including optional `class_colors`, `screening_schema`, and `review_reasons`, see [assets/project.yaml](../assets/project.yaml).)*
 
 ---
 

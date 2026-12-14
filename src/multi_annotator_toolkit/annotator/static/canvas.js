@@ -12,6 +12,46 @@ const STATUS_STYLES = {
   auto_unverified: { stroke: "#ef4444", fill: "rgba(239, 68, 68, 0.28)",  dashed: true,  label: "Unverified" },
 };
 
+// High-contrast fallback palette for classes without an explicit color in project.yaml
+export const CLASS_COLOR_PALETTE = [
+  "#22c55e", // vivid green
+  "#38bdf8", // sky blue
+  "#f59e0b", // amber
+  "#e879f9", // magenta
+  "#ef4444", // coral red
+  "#14b8a6", // teal
+  "#a78bfa", // violet
+  "#facc15", // gold
+  "#fb7185", // rose
+  "#84cc16", // lime
+  "#60a5fa", // periwinkle
+  "#fb923c", // orange
+];
+
+export function resolveClassColor(label, classes = [], classColors = {}) {
+  if (classColors && typeof classColors[label] === "string" && classColors[label]) {
+    return classColors[label];
+  }
+  const idx = Array.isArray(classes) ? classes.indexOf(label) : -1;
+  if (idx >= 0) {
+    return CLASS_COLOR_PALETTE[idx % CLASS_COLOR_PALETTE.length];
+  }
+  let h = 0;
+  for (let i = 0; i < String(label).length; i++) {
+    h = (h * 31 + String(label).charCodeAt(i)) >>> 0;
+  }
+  return CLASS_COLOR_PALETTE[h % CLASS_COLOR_PALETTE.length];
+}
+
+function hexToRgba(hex, alpha = 0.22) {
+  const clean = String(hex || "").replace("#", "");
+  if (clean.length !== 6) return `rgba(34, 197, 94, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 const MIN_ZOOM = 1.0;
 const MAX_ZOOM = 25.0;
 
@@ -30,6 +70,7 @@ export class AnnotationCanvas {
     this.mode = "annotate"; // "annotate" | "inspect"
     this.readOnly = false;
     this.classes = ["object"];
+    this.classColors = {};
     this.activeClass = "object";
     this.items = [];
     this.history = [];
@@ -62,14 +103,21 @@ export class AnnotationCanvas {
     this._bindEvents();
   }
 
-  setTask(taskType, activeClass, classes = null) {
+  setTask(taskType, activeClass, classes = null, classColors = null) {
     this.taskType = taskType;
     if (Array.isArray(classes) && classes.length) {
       this.classes = classes.slice();
     }
+    if (classColors && typeof classColors === "object") {
+      this.classColors = { ...classColors };
+    }
     this.activeClass = activeClass || this.classes[0] || "object";
     this._resetInteractionState();
     this.hidePopover();
+  }
+
+  getClassColor(label) {
+    return resolveClassColor(label, this.classes, this.classColors);
   }
 
   setReadOnly(flag) {
@@ -370,6 +418,7 @@ export class AnnotationCanvas {
     const classOpts = this.classes.includes(item.label)
       ? this.classes
       : [item.label, ...this.classes];
+    const otherClasses = classOpts.filter((c) => c !== item.label);
     const confStr = item.confidence != null ? `${Math.round(item.confidence * 100)}%` : null;
     const extraMeta = [item.model_name, confStr].filter(Boolean).join(" · ");
 
@@ -389,6 +438,16 @@ export class AnnotationCanvas {
             .join("")}
         </select>
       </label>
+      ${
+        otherClasses.length
+          ? `<div class="pop-class-row">
+               <select data-role="dup-select">
+                 ${otherClasses.map((c) => `<option value="${c}">${c}</option>`).join("")}
+               </select>
+               <button data-act="duplicate" class="btn btn-secondary btn-sm">Duplicate as</button>
+             </div>`
+          : ""
+      }
       <div class="popover-actions">
         ${isUnverified ? `<button data-act="accept" class="btn btn-success btn-sm">Accept</button>` : ""}
         ${isUnverified ? `<button data-act="edit" class="btn btn-primary btn-sm">Edit</button>` : ""}
@@ -398,8 +457,8 @@ export class AnnotationCanvas {
     `;
 
     const stageRect = this.canvas.parentElement.getBoundingClientRect();
-    const left = Math.min(stageRect.width - 250, Math.max(12, cx + 16));
-    const top = Math.min(stageRect.height - 135, Math.max(12, cy + 16));
+    const left = Math.min(stageRect.width - 260, Math.max(12, cx + 16));
+    const top = Math.min(stageRect.height - 170, Math.max(12, cy + 16));
     this.popover.style.left = `${left}px`;
     this.popover.style.top = `${top}px`;
     this.popover.classList.remove("hidden");
@@ -429,6 +488,24 @@ export class AnnotationCanvas {
           this.hidePopover();
           this.onChange?.(this.items);
           this.onMessage?.("Marked as edited (verified). Drag vertices or click edges to adjust.");
+        } else if (act === "duplicate") {
+          const dupSel = this.popover.querySelector('[data-role="dup-select"]');
+          const newLabel = dupSel ? dupSel.value : null;
+          if (newLabel) {
+            this._pushHistory();
+            const clone = JSON.parse(JSON.stringify(item));
+            delete clone.id;
+            clone.label = newLabel;
+            clone.status = "human";
+            clone.model_name = null;
+            clone.confidence = null;
+            this.items.push(clone);
+            this.selectedIdx = this.items.length - 1;
+            this.hidePopover();
+            this.onSelectChange?.(this.selectedIdx);
+            this.onChange?.(this.items);
+            this.onMessage?.(`Duplicated as "${newLabel}".`);
+          }
         } else if (act === "delete") {
           this._pushHistory();
           this.items.splice(idx, 1);
@@ -884,14 +961,16 @@ export class AnnotationCanvas {
 
     const vertexRadius = 6;
 
-    // Completed shapes
+    // Completed shapes: color encodes Class, dashed outline encodes Unverified Auto-Label
     this.items.forEach((it, idx) => {
       const style = STATUS_STYLES[it.status] || STATUS_STYLES.human;
+      const strokeColor = this.getClassColor(it.label);
+      const fillColor = hexToRgba(strokeColor, 0.22);
       const isHighlighted = idx === this.reviewingIdx || idx === this.selectedIdx;
 
       ctx.save();
-      ctx.fillStyle = style.fill;
-      ctx.strokeStyle = style.stroke;
+      ctx.fillStyle = fillColor;
+      ctx.strokeStyle = strokeColor;
       ctx.lineWidth = isHighlighted ? 4 : 2.5;
       if (isHighlighted) {
         ctx.shadowColor = "#ffffff";
@@ -910,7 +989,7 @@ export class AnnotationCanvas {
         ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
         ctx.setLineDash([]);
         ctx.font = "bold 14px system-ui, sans-serif";
-        ctx.fillStyle = style.stroke;
+        ctx.fillStyle = strokeColor;
         ctx.fillText(`${it.label}${confSuffix}`, x0 + 6, Math.max(18, y0 - 6));
       } else {
         const ring = it.points?.[0] || [];
@@ -941,13 +1020,13 @@ export class AnnotationCanvas {
             ctx.fillStyle = isHot ? "#facc15" : "#ffffff";
             ctx.fill();
             ctx.lineWidth = 2;
-            ctx.strokeStyle = style.stroke;
+            ctx.strokeStyle = strokeColor;
             ctx.stroke();
           });
 
           const [lx, ly] = this._normToScreen(ring[0][0], ring[0][1]);
           ctx.font = "bold 14px system-ui, sans-serif";
-          ctx.fillStyle = style.stroke;
+          ctx.fillStyle = strokeColor;
           ctx.fillText(`${it.label}${confSuffix}`, lx + 8, Math.max(18, ly - 8));
           return;
         }

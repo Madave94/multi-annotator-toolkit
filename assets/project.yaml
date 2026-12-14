@@ -1,0 +1,45 @@
+# Example Multi-Annotator Toolkit project configuration
+# Usage: uv run mat-config --config assets/project.yaml
+
+dataset: my_project
+images_dir: ./images          # Resolved relative to this YAML file (subfolders included)
+
+classes:
+  - crack
+  - rebar
+  - spalling
+
+# Optional: custom hex colors per class in the Annotator UI
+# (any omitted class automatically gets a distinct fallback color)
+class_colors:
+  crack: "#ef4444"
+  rebar: "#22c55e"
+  spalling: "#f59e0b"
+
+# Optional: image-level Quality Screening questions (see docs/03_quality_screening.md)
+# Types: bool | choice | multi_choice | number
+# (bool, choice, and number are required by default; set required: false to make optional)
+screening_schema:
+  - key: blurry
+    label: Blurry
+    type: bool
+    default: false
+  - key: quality
+    label: Image Quality
+    type: choice
+    options: [good, acceptable, poor]
+  - key: issues
+    label: Visible Issues
+    type: multi_choice
+    options: [dark, occluded, glare]
+
+# Optional: custom Super-Annotator review feedback chips (see docs/04_super_annotator.md)
+review_reasons:
+  instance:
+    - Localization faulty
+    - Wrong class
+    - False positive
+    - Duplicate
+  image:
+    - Missed instance
+    - Wrong screening answer

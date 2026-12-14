@@ -3,10 +3,32 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 
 import fiftyone as fo
 import yaml
+
+CLASS_COLORS_INFO_KEY = "mat_class_colors"
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def validate_class_colors(raw_colors: Any) -> dict[str, str]:
+    """Validate optional `class_colors` mapping (`class_name -> '#RRGGBB'`)."""
+    if not isinstance(raw_colors, dict):
+        raise ValueError("Project config 'class_colors' must be a mapping of class name -> '#RRGGBB'.")
+    clean: dict[str, str] = {}
+    for k, v in raw_colors.items():
+        cls_name = str(k).strip()
+        color = str(v).strip()
+        if not cls_name:
+            raise ValueError("Empty class name in 'class_colors'.")
+        if not _HEX_COLOR_RE.match(color):
+            raise ValueError(
+                f"Invalid hex color {color!r} for class {cls_name!r}; expected '#RRGGBB' (e.g. '#ef4444')."
+            )
+        clean[cls_name] = color.lower()
+    return clean
 
 from multi_annotator_toolkit.io_yolo import IMAGE_EXTENSIONS
 from multi_annotator_toolkit.jobs import (
@@ -52,6 +74,11 @@ def load_project_config(config_path: str | Path) -> dict[str, Any]:
         raise ValueError("Project config 'classes' must be a list of non-empty strings.")
     classes = list(dict.fromkeys(str(c).strip() for c in raw_classes))
 
+    raw_class_colors = raw.get("class_colors")
+    class_colors = (
+        validate_class_colors(raw_class_colors) if raw_class_colors is not None else {}
+    )
+
     raw_screening = raw.get("screening_schema")
     screening_schema = (
         validate_screening_schema(raw_screening) if raw_screening is not None else []
@@ -68,6 +95,7 @@ def load_project_config(config_path: str | Path) -> dict[str, Any]:
         "dataset": dataset_name,
         "images_dir": images_dir,
         "classes": classes,
+        "class_colors": class_colors,
         "screening_schema": screening_schema,
         "review_reasons": review_reasons,
     }
@@ -181,6 +209,7 @@ def apply_project_config(
                 )
 
     dataset.default_classes = cfg["classes"]
+    dataset.info[CLASS_COLORS_INFO_KEY] = dict(cfg.get("class_colors") or {})
     set_screening_schema(dataset, cfg["screening_schema"])
     if cfg.get("review_reasons") is not None:
         set_review_reasons(dataset, cfg["review_reasons"])

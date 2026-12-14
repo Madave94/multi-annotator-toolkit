@@ -1,4 +1,4 @@
-import { AnnotationCanvas } from "/static/canvas.js";
+import { AnnotationCanvas, resolveClassColor } from "/static/canvas.js";
 import { initAdmin } from "/static/admin.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -249,6 +249,7 @@ async function openJobWorkspace(jobId) {
   state.samples = data.samples;
   state.screeningSchema = data.screening_schema || [];
   state.classes = data.classes?.length ? data.classes : ["object"];
+  state.classColors = data.class_colors || {};
   state.activeClass = state.classes[0];
   state.filter = "all";
   state.activeSampleIdx = 0;
@@ -294,9 +295,10 @@ async function openJobWorkspace(jobId) {
     updateWorkspaceHint();
   } else {
     state.canvasMode = "annotate";
-    canvas.setTask(state.activeJob.task_type, state.activeClass, state.classes);
+    canvas.setTask(state.activeJob.task_type, state.activeClass, state.classes, state.classColors);
     canvas.setMode(state.canvasMode);
     renderActiveClassSelect();
+    renderWorkspaceLegend();
     updateModeToggleUI();
     updateWorkspaceHint();
   }
@@ -310,6 +312,7 @@ async function openReviewWorkspace(jobId) {
   const data = await api(`/api/reviews/jobs/${jobId}/items`);
   state.activeJob = data.job;
   state.reviewItems = data.items || [];
+  state.classColors = data.class_colors || {};
   state.reviewReasons = data.review_reasons || { instance: [], image: [] };
   state.filter = "all";
   state.activeSampleIdx = 0;
@@ -336,8 +339,10 @@ async function openReviewWorkspace(jobId) {
   $("#btn-zoom-reset").classList.remove("hidden");
 
   const canvasTask = state.activeJob.task_type === "segm" ? "segm" : "bbox";
-  canvas.setTask(canvasTask, "", []);
+  const jobClasses = state.activeJob.classes?.length ? state.activeJob.classes : state.classes || [];
+  canvas.setTask(canvasTask, "", jobClasses, state.classColors);
   canvas.setReadOnly(true);
+  renderWorkspaceLegend(jobClasses);
   $("#ws-hint").textContent =
     "Review Mode (Read-Only): Drag to pan • Wheel: zoom • Double-click: reset 100% • Click shape: highlight & flag issue";
   renderGallery();
@@ -436,6 +441,21 @@ const STATUS_BADGE_META = {
   auto_unverified: { label: "Unverified", color: "#ef4444" },
 };
 
+function renderWorkspaceLegend(classesList = null) {
+  const legendEl = $("#ws-legend");
+  if (!legendEl) return;
+  const cls = classesList || state.classes || [];
+  const classItems = cls
+    .map((c) => {
+      const col = resolveClassColor(c, cls, state.classColors);
+      return `<span class="legend-item"><span class="legend-swatch" style="background:${col}"></span>${c}</span>`;
+    })
+    .join("");
+  legendEl.innerHTML =
+    classItems +
+    `<span class="legend-item" title="Unverified model suggestion"><span class="legend-swatch" style="background:transparent;border:2px dashed #94a3b8;"></span>Unverified</span>`;
+}
+
 function renderInstancesPanel() {
   if (!state.activeJob || state.activeJob.task_type === "screening") return;
   const items = canvas.items || [];
@@ -449,6 +469,7 @@ function renderInstancesPanel() {
   listEl.innerHTML = items
     .map((it, idx) => {
       const meta = STATUS_BADGE_META[it.status] || STATUS_BADGE_META.human;
+      const clsColor = resolveClassColor(it.label, state.classes, state.classColors);
       const isSelected = idx === canvas.selectedIdx;
       const isUnverified = it.status === "auto_unverified";
       const confStr = it.confidence != null ? ` · ${Math.round(it.confidence * 100)}%` : "";
@@ -460,7 +481,7 @@ function renderInstancesPanel() {
         ? `<div class="review-issue-box">⚠ ${(issue.tags || []).join(", ")}${issue.comment ? ` — ${issue.comment}` : ""}</div>`
         : "";
       return `
-        <div class="instance-card ${isSelected ? "active" : ""}" data-inst-idx="${idx}">
+        <div class="instance-card ${isSelected ? "active" : ""}" data-inst-idx="${idx}" style="border-left: 4px solid ${clsColor};">
           <div class="instance-card-top">
             <span class="pop-status-badge" style="border-color:${meta.color};color:${meta.color}">
               #${idx + 1} ${meta.label}${confStr}
