@@ -406,6 +406,24 @@ def test_admin_filters_preview_and_filtered_job_creation(tmp_path):
         assert details2["locked_sample_ids"] == [ids[0]]
         assert details2["locked_entity_ids"] == ["alvin"]
 
+        # 4b. Per-job JSON export: Export Done (1 completed image) vs Export All (2 job images)
+        exp_done = client.get(f"/api/admin/jobs/{job_id}/export?completed_only=true")
+        assert exp_done.status_code == 200
+        assert f"{job_id}_done.json" in exp_done.headers["content-disposition"]
+        done_payload = exp_done.json()
+        assert len(done_payload["images"]) == 1
+        assert len(done_payload["annotations"]) == 1
+        assert done_payload["images"][0]["screening"] == {}
+        assert done_payload["mat-project"]["export_scope"] == {"job_id": job_id, "completed_only": True}
+
+        exp_all = client.get(f"/api/admin/jobs/{job_id}/export?completed_only=false")
+        assert exp_all.status_code == 200
+        assert f"{job_id}_all.json" in exp_all.headers["content-disposition"]
+        all_payload = exp_all.json()
+        assert len(all_payload["images"]) == 2
+        assert len(all_payload["annotations"]) == 1
+        assert client.get("/api/admin/jobs/nonexistent/export").status_code == 404
+
         assert (
             client.patch(
                 f"/api/admin/jobs/{job_id}",

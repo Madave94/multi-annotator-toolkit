@@ -679,8 +679,10 @@ export function initAdmin({ state, $, $$, api, toast, showView }) {
                 <td><span class="badge badge-${j.task_type}">${j.task_type}</span></td>
                 <td>${j.total_samples}</td>
                 <td>${prog}</td>
-                <td style="display:flex;gap:6px;">
+                <td style="display:flex;gap:6px;flex-wrap:wrap;">
                   <button type="button" class="btn btn-ghost btn-sm" data-edit-job="${j.job_id}">Edit</button>
+                  <a class="btn btn-ghost btn-sm" href="/api/admin/jobs/${j.job_id}/export?completed_only=true" download title="Export completed entries for this job (JSON only)">Export Done</a>
+                  <a class="btn btn-ghost btn-sm" href="/api/admin/jobs/${j.job_id}/export?completed_only=false" download title="Export all saved entries for this job (JSON only)">Export All</a>
                   <button type="button" class="btn btn-danger btn-sm" data-delete-job="${j.job_id}" data-job-name="${j.name.replace(/"/g, "&quot;")}" data-job-done="${totalDone}">Delete</button>
                 </td>
               </tr>`;

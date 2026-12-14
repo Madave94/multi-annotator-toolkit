@@ -22,6 +22,7 @@ from multi_annotator_toolkit.jobs import (
     SESSIONS_INFO_KEY,
     get_review_reasons,
     get_screening_schema,
+    is_sample_completed_for_job,
     set_review_reasons,
     set_screening_schema,
     validate_review_reasons,
@@ -40,6 +41,7 @@ from multi_annotator_toolkit.schema import (
     entity_field_name,
     get_entity_fields,
     get_or_create_dataset,
+    sanitize_identifier,
 )
 
 VALID_CONFLICT_POLICIES = ("fail", "overwrite", "skip", "keep-both")
@@ -222,6 +224,224 @@ def export_project_coco(
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return out_file
+
+
+def build_job_export_payload(
+    dataset: fo.Dataset,
+    job_id: str,
+    *,
+    completed_only: bool = False,
+) -> dict[str, Any]:
+    """Build a job-scoped COCO + `mat-project` export dict (JSON only, no images).
+
+    Scoped strictly to the job's images, task type, assigned entities, session, and reviews.
+    When `completed_only=True`, exports only `(image, entity)` entries marked complete for this job
+    (and omits images with zero completed entries).
+    """
+    ensure_dataset_schema(dataset)
+    jobs = dict(dataset.info.get(JOBS_INFO_KEY) or {})
+    job = jobs.get(job_id)
+    if job is None:
+        raise KeyError(f"Job {job_id!r} not found.")
+
+    view = dataset.match_tags(job["job_tag"])
+    if len(view) > 0:
+        view.compute_metadata()
+
+    job_task = job["task_type"]
+    job_entities = list(job.get("entity_ids") or [])
+    job_ent_set = set(job_entities)
+    job_sess = job.get("session_id")
+    rev_prefix = f"{sanitize_identifier(job_id)}:"
+
+    all_fields = get_entity_fields(dataset)
+    scoped_fields = {
+        fname: meta
+        for fname, meta in all_fields.items()
+        if job_task in ("bbox", "segm")
+        and meta["task"] == job_task
+        and meta["entity_id"] in job_ent_set
+        and meta["session_id"] == job_sess
+    }
+    entity_types = {
+        meta["entity_id"]: meta.get("entity_type", "human")
+        for meta in scoped_fields.values()
+    }
+
+    job_classes = list(job.get("classes") or dataset.default_classes or [])
+    cat_name_to_id: dict[str, int] = {
+        name: i for i, name in enumerate(job_classes, start=1)
+    }
+
+    all_fps = view.values("filepath")
+    common_root = (
+        Path(os.path.commonpath([os.path.dirname(fp) for fp in all_fps]))
+        if all_fps
+        else None
+    )
+
+    images: list[dict[str, Any]] = []
+    annotations: list[dict[str, Any]] = []
+    next_ann_id = 1
+
+    for idx, sample in enumerate(view, start=1):
+        done_eids = [eid for eid in job_entities if is_sample_completed_for_job(sample, job, eid)]
+        if completed_only and not done_eids:
+            continue
+        allowed_eids = set(done_eids) if completed_only else job_ent_set
+
+        if sample.metadata is None or not sample.metadata.width or not sample.metadata.height:
+            raise ValueError(f"Sample {sample.id} is missing image width/height metadata.")
+        width = float(sample.metadata.width)
+        height = float(sample.metadata.height)
+        img_id = (
+            int(sample["coco_image_id"])
+            if sample.has_field("coco_image_id") and sample["coco_image_id"] is not None
+            else idx
+        )
+
+        rel_name = (
+            Path(sample.filepath).relative_to(common_root).as_posix()
+            if common_root is not None
+            else Path(sample.filepath).name
+        )
+
+        if job_task == "screening":
+            raw_scr = sample[SCREENING_FIELD] or {}
+            scr_out = {
+                eid: dict(val)
+                for eid, val in raw_scr.items()
+                if eid in allowed_eids and isinstance(val, dict)
+            }
+            scr_done_out = done_eids
+            ent_list_out: Any = []
+        else:
+            scr_out = {}
+            scr_done_out = []
+            ent_list_out = (
+                {eid: [job_sess] for eid in done_eids} if job_sess else done_eids
+            )
+
+        raw_revs = dict(sample[REVIEWS_FIELD] or {}) if sample.has_field(REVIEWS_FIELD) else {}
+        revs_out = {
+            k: v
+            for k, v in raw_revs.items()
+            if k.startswith(rev_prefix) and k[len(rev_prefix):] in allowed_eids
+        }
+
+        images.append(
+            {
+                "id": img_id,
+                "file_name": rel_name,
+                "width": int(width),
+                "height": int(height),
+                "entity_list": ent_list_out,
+                "assigned_entities": list(job_entities),
+                "screening": scr_out,
+                "screening_completed_entities": scr_done_out,
+                "reviews": revs_out,
+                "tags": [t for t in (sample.tags or []) if not t.startswith("job:") or t == job["job_tag"]],
+            }
+        )
+
+        for field_name, meta in scoped_fields.items():
+            eid = meta["entity_id"]
+            if eid not in allowed_eids:
+                continue
+            container = sample[field_name]
+            if container is None:
+                continue
+
+            if job_task == "bbox":
+                for det in container.detections:
+                    status = det.get_attribute_value("status", "human")
+                    cat_id = cat_name_to_id.setdefault(det.label, len(cat_name_to_id) + 1)
+                    x, y, w, h = det.bounding_box
+                    px, py, pw, ph = x * width, y * height, w * width, h * height
+                    ann: dict[str, Any] = {
+                        "id": next_ann_id,
+                        "image_id": img_id,
+                        "category_id": cat_id,
+                        "task": "bbox",
+                        "bbox": [round(px, 2), round(py, 2), round(pw, 2), round(ph, 2)],
+                        "area": round(pw * ph, 2),
+                        "iscrowd": 0,
+                        "entity_id": eid,
+                        "status": status,
+                    }
+                    if job_sess is not None:
+                        ann["session_id"] = job_sess
+                    if det.confidence is not None:
+                        ann["confidence"] = float(det.confidence)
+                    if det.get_attribute_value("model_name", None) is not None:
+                        ann["model_name"] = det.get_attribute_value("model_name")
+                    annotations.append(ann)
+                    next_ann_id += 1
+            else:
+                for pl in container.polylines:
+                    status = pl.get_attribute_value("status", "human")
+                    cat_id = cat_name_to_id.setdefault(pl.label, len(cat_name_to_id) + 1)
+                    segm: list[list[float]] = []
+                    xs: list[float] = []
+                    ys: list[float] = []
+                    for ring in pl.points:
+                        flat: list[float] = []
+                        for rx, ry in ring:
+                            px, py = float(rx) * width, float(ry) * height
+                            flat.extend([round(px, 2), round(py, 2)])
+                            xs.append(px)
+                            ys.append(py)
+                        segm.append(flat)
+                    min_x, max_x = min(xs), max(xs)
+                    min_y, max_y = min(ys), max(ys)
+                    bw, bh = max_x - min_x, max_y - min_y
+                    ann = {
+                        "id": next_ann_id,
+                        "image_id": img_id,
+                        "category_id": cat_id,
+                        "task": "segm",
+                        "bbox": [round(min_x, 2), round(min_y, 2), round(bw, 2), round(bh, 2)],
+                        "segmentation": segm,
+                        "area": round(bw * bh, 2),
+                        "iscrowd": 0,
+                        "entity_id": eid,
+                        "status": status,
+                    }
+                    if job_sess is not None:
+                        ann["session_id"] = job_sess
+                    if pl.confidence is not None:
+                        ann["confidence"] = float(pl.confidence)
+                    if pl.get_attribute_value("model_name", None) is not None:
+                        ann["model_name"] = pl.get_attribute_value("model_name")
+                    annotations.append(ann)
+                    next_ann_id += 1
+
+    categories = [
+        {"id": cid, "name": name}
+        for name, cid in sorted(cat_name_to_id.items(), key=lambda kv: kv[1])
+    ]
+    all_sessions = dict(dataset.info.get(SESSIONS_INFO_KEY) or {})
+    scoped_sessions = {job_sess: all_sessions[job_sess]} if job_sess and job_sess in all_sessions else {}
+    return {
+        "mat-project": {
+            "version": "0.6.2",
+            "dataset": dataset.name,
+            "classes": job_classes,
+            "class_colors": dict(dataset.info.get(CLASS_COLORS_INFO_KEY) or {}),
+            "screening_schema": job.get("screening_schema") or get_screening_schema(dataset),
+            "review_reasons": get_review_reasons(dataset),
+            "entity_types": entity_types,
+            "sessions": scoped_sessions,
+            "jobs": {job_id: dict(job)},
+            "export_scope": {
+                "job_id": job_id,
+                "completed_only": bool(completed_only),
+            },
+        },
+        "images": images,
+        "annotations": annotations,
+        "categories": categories,
+    }
 
 
 def _canonical_detections(

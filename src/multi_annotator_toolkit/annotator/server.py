@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import json
 import logging
 import os
 from pathlib import Path
@@ -49,6 +50,7 @@ from multi_annotator_toolkit.jobs import (
     update_job,
     validate_screening_values,
 )
+from multi_annotator_toolkit.backup import build_job_export_payload
 from multi_annotator_toolkit.project import CLASS_COLORS_INFO_KEY
 from multi_annotator_toolkit.schema import (
     ENTITY_LIST_FIELD,
@@ -581,6 +583,26 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"job": job}
+
+    @app.get("/api/admin/jobs/{job_id}/export")
+    def api_admin_export_job(
+        job_id: str,
+        completed_only: bool = False,
+        _: dict[str, Any] = Depends(require_admin),
+    ):
+        try:
+            payload = build_job_export_payload(
+                dataset, job_id, completed_only=completed_only
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        suffix = "done" if completed_only else "all"
+        filename = f"{job_id}_{suffix}.json"
+        return Response(
+            content=json.dumps(payload, indent=2),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     @app.get("/api/admin/jobs/{job_id}")
     def api_admin_get_job(job_id: str, _: dict[str, Any] = Depends(require_admin)):
