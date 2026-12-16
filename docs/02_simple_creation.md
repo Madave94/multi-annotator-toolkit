@@ -69,7 +69,7 @@ As an admin, you can check each annotator's progress live under **Admin → Jobs
 
 ---
 
-### 4. Save, Share & Back Up Your Dataset
+### 4. Save, Share & Merge Across Devices
 
 Whenever you want a backup or a standard COCO file for training or sharing, export the dataset:
 
@@ -77,12 +77,21 @@ Whenever you want a backup or a standard COCO file for training or sharing, expo
 uv run mat-export --dataset my_project --out backup.json
 ```
 
-This creates a standard multi-annotator COCO JSON that also keeps your project settings and jobs intact. To restore it on another machine — or combine exports from two separate setups — run:
+This creates a standard multi-annotator COCO JSON that also keeps your project settings and jobs intact. To restore it on another machine, run:
 
 ```bash
 uv run mat-import --dataset my_project --input backup.json --images ./images
 ```
-*(Add `--dry-run` to preview what would change before writing anything.)*
+
+**Combining exports from multiple devices (offline / local labeling):**  
+If annotators labeled the same images on separate laptops (each using their own unique username), run `mat-import` once per exported JSON into the **same** `--dataset` name:
+
+```bash
+uv run mat-import --dataset my_project --input rater1.json --images ./images
+uv run mat-import --dataset my_project --input rater2.json --images ./images
+uv run mat-import --dataset my_project --input rater3.json --images ./images
+```
+*(Add `--dry-run` to preview changes first. If two exports accidentally used the same username, pass `--on-conflict keep-both --rename-suffix r2` to keep both under separate names.)*
 
 ---
 

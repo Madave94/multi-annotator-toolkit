@@ -42,6 +42,8 @@ If your dataset is **already in FiftyOne** (for example, ground-truth labels alo
 3. Pick any `Detections` or `Polylines` field, choose its role (**Human**, **Model**, or **Consensus**), and optionally assign an **Entity ID** and **Session ID**.
 4. Repeat for each label field you want to compare.
 
+*(Have `mat-export` JSON files collected on separate machines? See **[Combining exports from multiple devices](02_simple_creation.md#4-save-share--merge-across-devices)** to merge them into one dataset with `mat-import`.)*
+
 > [!TIP]
 > Want to try this immediately without your own data? Run `uv run mat-demo --launch` to open a 10-image synthetic demo with three human annotators, a registered model, and two unregistered native prediction fields (`rtdetr_preds`, `sam_preds`).
 
